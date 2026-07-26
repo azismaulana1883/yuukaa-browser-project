@@ -98,7 +98,10 @@ class BrowserTab(QWidget):
         self._timer.start()
 
     def _create_webview(self):
-        self.webview = SafeQtWebViewWidget(incognito=self.incognito)
+        self.webview = SafeQtWebViewWidget(
+            incognito=self.incognito,
+            drag_drop_handler=self._on_drag_drop
+        )
         if self.config.get("theme") == "dark":
             self.webview.set_background_color(43, 43, 43)
         else:
@@ -111,6 +114,158 @@ class BrowserTab(QWidget):
         
         if hasattr(self, '_new_window_handler_set'):
             delattr(self, '_new_window_handler_set')
+    
+    def _on_drag_drop(self, evt_type, paths, position):
+        """Handle drag-and-drop di level wry engine.
+        
+        Karena wry mengambil alih OLE IDropTarget dari WebView2,
+        kita harus menangkap file di sini lalu meneruskannya ke halaman
+        web via JavaScript injection (sebagai synthetic drop event).
+        """
+        import base64
+        import os
+        import mimetypes
+        
+        if evt_type == "Enter":
+            # Kirim dragenter + dragover ke halaman web agar drop zone
+            # memberikan visual feedback (highlight, ubah border, dll)
+            x, y = position
+            self.webview.eval_js(f"""
+            (function() {{
+                var el = document.elementFromPoint({x}, {y});
+                if (!el) el = document.body;
+                var dt = new DataTransfer();
+                dt.items.add(new File([''], 'placeholder', {{type: 'application/octet-stream'}}));
+                var enterEvt = new DragEvent('dragenter', {{
+                    bubbles: true, cancelable: true, dataTransfer: dt,
+                    clientX: {x}, clientY: {y}
+                }});
+                el.dispatchEvent(enterEvt);
+            }})();
+            """)
+            return True
+            
+        elif evt_type == "Over":
+            x, y = position
+            self.webview.eval_js(f"""
+            (function() {{
+                var el = document.elementFromPoint({x}, {y});
+                if (!el) el = document.body;
+                var dt = new DataTransfer();
+                dt.items.add(new File([''], 'placeholder', {{type: 'application/octet-stream'}}));
+                var overEvt = new DragEvent('dragover', {{
+                    bubbles: true, cancelable: true, dataTransfer: dt,
+                    clientX: {x}, clientY: {y}
+                }});
+                el.dispatchEvent(overEvt);
+            }})();
+            """)
+            return True
+            
+        elif evt_type == "Leave":
+            self.webview.eval_js("""
+            (function() {
+                var evt = new DragEvent('dragleave', {bubbles: true, cancelable: true});
+                document.body.dispatchEvent(evt);
+            })();
+            """)
+            return True
+            
+        elif evt_type == "Drop" and paths:
+            x, y = position
+            # Baca semua file, encode base64, dan inject ke halaman web
+            file_data_list = []
+            for fpath in paths:
+                if not os.path.isfile(fpath):
+                    continue
+                fname = os.path.basename(fpath)
+                mime = mimetypes.guess_type(fpath)[0] or 'application/octet-stream'
+                try:
+                    with open(fpath, 'rb') as f:
+                        data = f.read()
+                    b64 = base64.b64encode(data).decode('ascii')
+                    file_data_list.append({
+                        'name': fname,
+                        'type': mime,
+                        'b64': b64,
+                        'size': len(data)
+                    })
+                except Exception as e:
+                    print(f"DnD read error: {e}")
+            
+            if not file_data_list:
+                return True
+            
+            # Build JavaScript to create File objects and dispatch drop event
+            import json
+            files_json = json.dumps(file_data_list)
+            
+            js = f"""
+            (function() {{
+                var filesData = {files_json};
+                var dt = new DataTransfer();
+                
+                var promises = filesData.map(function(fd) {{
+                    var binStr = atob(fd.b64);
+                    var bytes = new Uint8Array(binStr.length);
+                    for (var i = 0; i < binStr.length; i++) {{
+                        bytes[i] = binStr.charCodeAt(i);
+                    }}
+                    var file = new File([bytes], fd.name, {{type: fd.type}});
+                    dt.items.add(file);
+                    return file;
+                }});
+                
+                var el = document.elementFromPoint({x}, {y});
+                if (!el) el = document.body;
+                
+                var dropEvt = new DragEvent('drop', {{
+                    bubbles: true,
+                    cancelable: true,
+                    dataTransfer: dt,
+                    clientX: {x},
+                    clientY: {y}
+                }});
+                el.dispatchEvent(dropEvt);
+                
+                // Juga coba dispatch 'change' event pada input[type=file] terdekat
+                // (beberapa website menggunakan hidden file input, bukan drop zone)
+                var inputs = document.querySelectorAll('input[type=file]');
+                if (inputs.length > 0) {{
+                    var input = inputs[0];
+                    // Cari yang paling dekat dengan posisi drop
+                    inputs.forEach(function(inp) {{
+                        var r = inp.getBoundingClientRect();
+                        var cx = r.left + r.width/2, cy = r.top + r.height/2;
+                        var d1 = Math.abs(cx - {x}) + Math.abs(cy - {y});
+                        var cr = input.getBoundingClientRect();
+                        var cx2 = cr.left + cr.width/2, cy2 = cr.top + cr.height/2;
+                        var d2 = Math.abs(cx2 - {x}) + Math.abs(cy2 - {y});
+                        if (d1 < d2) input = inp;
+                    }});
+                    try {{
+                        dt2 = new DataTransfer();
+                        filesData.forEach(function(fd) {{
+                            var binStr = atob(fd.b64);
+                            var bytes = new Uint8Array(binStr.length);
+                            for (var i = 0; i < binStr.length; i++) {{
+                                bytes[i] = binStr.charCodeAt(i);
+                            }}
+                            dt2.items.add(new File([bytes], fd.name, {{type: fd.type}}));
+                        }});
+                        input.files = dt2.files;
+                        input.dispatchEvent(new Event('change', {{bubbles: true}}));
+                        input.dispatchEvent(new Event('input', {{bubbles: true}}));
+                    }} catch(e) {{
+                        console.log('File input injection failed:', e);
+                    }}
+                }}
+            }})();
+            """
+            self.webview.eval_js(js)
+            return True
+        
+        return True
 
     def _on_title_changed(self, title):
         if not title:

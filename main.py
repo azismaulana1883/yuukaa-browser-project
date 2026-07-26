@@ -25,8 +25,13 @@ class YuukaaBrowser(QMainWindow):
     def __init__(self, cfg):
         super().__init__()
         self.config = cfg
-        self.setWindowTitle("Yuukaa Search V14")
+        self.setWindowTitle("Yuukaa Browser")
         self.setGeometry(100, 100, 1280, 800)
+        
+        # PENTING: Nonaktifkan Qt OLE IDropTarget di main window agar 
+        # event drag-and-drop diteruskan ke WebView2 (Chrome) secara native.
+        # Tanpa ini, Qt mencegat semua OLE drop sebelum sampai ke halaman web.
+        self.setAcceptDrops(False)
 
         icon_path = resource_path("icon.ico")
         if os.path.exists(icon_path):
@@ -168,6 +173,33 @@ class YuukaaBrowser(QMainWindow):
 
         # Home tab
         self.new_tab(url=self.get_home_url(), label="Homepage")
+
+    def _ensure_native_dnd(self):
+        """Revoke Qt's OLE IDropTarget dari semua parent window agar 
+        WebView2 bisa menerima drag-and-drop secara native (seperti Chrome/Edge).
+        
+        Qt secara default mendaftarkan OLE IDropTarget pada QMainWindow,
+        yang akan mencegat SEMUA event OLE drag sebelum sampai ke child window
+        (termasuk WebView2). Kita harus melepasnya agar WebView2 bisa bekerja."""
+        import ctypes
+        ole32 = ctypes.windll.ole32
+        
+        # Revoke OLE drop target dari main window
+        main_hwnd = int(self.winId())
+        hr = ole32.RevokeDragDrop(main_hwnd)
+        
+        # Revoke juga dari tab_container dan centralWidget
+        for widget in [self.tab_container, self.centralWidget(), self.tab_bar]:
+            if widget and widget.winId():
+                try:
+                    ole32.RevokeDragDrop(int(widget.winId()))
+                except:
+                    pass
+        
+        # Pastikan acceptDrops=False di semua level
+        self.setAcceptDrops(False)
+        self.tab_container.setAcceptDrops(False)
+        self.tab_bar.setAcceptDrops(False)
 
 
     def _run_memory_saver(self, force=False):
@@ -382,7 +414,7 @@ class YuukaaBrowser(QMainWindow):
             title = tab.title_str()
             if not title or title == "None":
                 title = "Homepage"
-            self.setWindowTitle(f"{title} - Yuukaa Search V14")
+            self.setWindowTitle(f"{title} - Yuukaa Browser")
             
             self.url_bar.clearFocus()
             if hasattr(tab, 'webview'):
@@ -417,7 +449,7 @@ class YuukaaBrowser(QMainWindow):
             
         self.tab_bar.setTabText(idx, display)
         if self.tab_bar.currentIndex() == idx:
-            self.setWindowTitle(f"{title} - Yuukaa Search V14")
+            self.setWindowTitle(f"{title} - Yuukaa Browser")
 
     def _toggle_downloads(self):
         if self.download_manager.isVisible():
