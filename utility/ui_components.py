@@ -2,7 +2,8 @@ import time
 from PyQt6.QtCore import Qt, QTimer, QPoint
 from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QDialog,
                              QFormLayout, QLineEdit, QComboBox, QPushButton,
-                             QListWidget, QListWidgetItem, QFrame)
+                             QListWidget, QListWidgetItem, QFrame, QProgressBar, QToolButton)
+from PyQt6.QtGui import QIcon
 from qtwebview2 import QtWebViewWidget
 from utility.utils import COSMETIC_JS
 
@@ -565,3 +566,199 @@ class AddressBar(QLineEdit):
     def focusOutEvent(self, e):
         super().focusOutEvent(e)
         QTimer.singleShot(200, self.popup.hide)
+
+# ======================================
+# DOWNLOAD MANAGER UI
+# ======================================
+class DownloadItemWidget(QFrame):
+    def __init__(self, worker, is_dark_mode=False):
+        super().__init__()
+        self.worker = worker
+        self.is_dark_mode = is_dark_mode
+        self.setObjectName("downloadItem")
+        
+        bg_color = "#333333" if is_dark_mode else "#f9fafb"
+        border_color = "#444444" if is_dark_mode else "#e5e7eb"
+        text_color = "#ffffff" if is_dark_mode else "#000000"
+        
+        self.setStyleSheet(f"""
+            QFrame#downloadItem {{
+                background-color: {bg_color};
+                border: 1px solid {border_color};
+                border-radius: 8px;
+                margin: 4px;
+            }}
+            QLabel {{ color: {text_color}; }}
+        """)
+        
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        
+        # File info
+        info_layout = QVBoxLayout()
+        self.filename_label = QLabel("Starting download...")
+        self.filename_label.setStyleSheet("font-weight: bold; font-size: 14px;")
+        
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setFixedHeight(6)
+        self.progress_bar.setTextVisible(False)
+        self.progress_bar.setStyleSheet("""
+            QProgressBar { border: none; background: #e0e0e0; border-radius: 3px; }
+            QProgressBar::chunk { background: #3b82f6; border-radius: 3px; }
+        """)
+        
+        self.status_label = QLabel("Connecting...")
+        self.status_label.setStyleSheet("font-size: 11px; color: gray;")
+        
+        info_layout.addWidget(self.filename_label)
+        info_layout.addWidget(self.progress_bar)
+        info_layout.addWidget(self.status_label)
+        
+        layout.addLayout(info_layout, stretch=1)
+        
+        # Controls
+        self.pause_btn = QToolButton()
+        self.pause_btn.setText("⏸") # Pause icon
+        self.pause_btn.setToolTip("Pause / Resume")
+        self.pause_btn.setFixedSize(30, 30)
+        self.pause_btn.clicked.connect(self.toggle_pause)
+        
+        self.cancel_btn = QToolButton()
+        self.cancel_btn.setText("✖") # Cancel icon
+        self.cancel_btn.setToolTip("Cancel Download")
+        self.cancel_btn.setFixedSize(30, 30)
+        self.cancel_btn.clicked.connect(self.cancel_download)
+        
+        btn_style = f"""
+            QToolButton {{
+                background: transparent;
+                border: 1px solid {border_color};
+                border-radius: 4px;
+                color: {text_color};
+            }}
+            QToolButton:hover {{ background: rgba(128,128,128,0.2); }}
+        """
+        self.pause_btn.setStyleSheet(btn_style)
+        self.cancel_btn.setStyleSheet(btn_style)
+        
+        layout.addWidget(self.pause_btn)
+        layout.addWidget(self.cancel_btn)
+        
+        # Connect signals
+        self.worker.progress.connect(self.update_progress)
+        self.worker.finished.connect(self.on_finished)
+        self.worker.error.connect(self.on_error)
+        
+    def toggle_pause(self):
+        if self.worker._is_paused:
+            self.worker.resume()
+            self.pause_btn.setText("⏸")
+        else:
+            self.worker.pause()
+            self.pause_btn.setText("▶")
+            
+    def cancel_download(self):
+        self.worker.cancel()
+        self.pause_btn.setEnabled(False)
+        self.cancel_btn.setEnabled(False)
+        
+    def update_progress(self, data):
+        self.filename_label.setText(data.get("filename", "Unknown"))
+        pct = data.get("pct", 0)
+        self.progress_bar.setValue(pct)
+        
+        dl_mb = data.get("downloaded", 0) / (1024 * 1024)
+        tot_mb = data.get("total", 0) / (1024 * 1024)
+        speed_kb = data.get("speed", 0) / 1024
+        
+        status = data.get("status", "")
+        if status == "Downloading":
+            if tot_mb > 0:
+                self.status_label.setText(f"{dl_mb:.1f} MB / {tot_mb:.1f} MB  •  {speed_kb:.1f} KB/s")
+            else:
+                self.status_label.setText(f"{dl_mb:.1f} MB downloaded  •  {speed_kb:.1f} KB/s")
+        elif status == "Paused":
+            self.status_label.setText(f"Paused - {dl_mb:.1f} MB downloaded")
+            self.pause_btn.setText("▶")
+        elif status == "Cancelled":
+            self.status_label.setText("Download Cancelled")
+            self.progress_bar.setStyleSheet("QProgressBar::chunk { background: #ef4444; }")
+            self.pause_btn.setEnabled(False)
+            self.cancel_btn.setEnabled(False)
+        elif status == "Finished":
+            self.on_finished("")
+            
+    def on_finished(self, path):
+        self.status_label.setText("Finished")
+        self.progress_bar.setValue(100)
+        self.progress_bar.setStyleSheet("QProgressBar::chunk { background: #10b981; }") # Green
+        self.pause_btn.setEnabled(False)
+        self.cancel_btn.setEnabled(False)
+        
+    def on_error(self, err):
+        self.status_label.setText(f"Error: {err}")
+        self.progress_bar.setStyleSheet("QProgressBar::chunk { background: #ef4444; }")
+        self.pause_btn.setEnabled(False)
+        self.cancel_btn.setEnabled(False)
+
+
+class DownloadManagerDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowFlags(Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
+        self.setFixedWidth(400)
+        
+        is_dark = getattr(parent, 'is_dark_mode', False) if parent else False
+        self.is_dark_mode = is_dark
+        
+        bg_color = "#272727" if is_dark else "#ffffff"
+        text_color = "#f3f4f6" if is_dark else "#111827"
+        border_color = "#3f3f46" if is_dark else "#e5e7eb"
+        
+        self.setStyleSheet(f"""
+            QDialog {{
+                background-color: {bg_color};
+                border: 1px solid {border_color};
+                border-radius: 8px;
+            }}
+            QLabel {{ color: {text_color}; }}
+        """)
+        
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        
+        header = QWidget()
+        header.setStyleSheet(f"background-color: {'#1e1e1e' if is_dark else '#f3f4f6'}; border-top-left-radius: 8px; border-top-right-radius: 8px;")
+        h_layout = QHBoxLayout(header)
+        title = QLabel("⬇️ Downloads")
+        title.setStyleSheet("font-weight: bold; font-size: 16px; padding: 4px;")
+        h_layout.addWidget(title)
+        layout.addWidget(header)
+        
+        self.scroll_area = QListWidget()
+        self.scroll_area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.scroll_area.setStyleSheet("""
+            QListWidget { background: transparent; border: none; outline: none; }
+            QListWidget::item { border: none; }
+            QListWidget::item:selected { background: transparent; }
+        """)
+        layout.addWidget(self.scroll_area)
+        
+        # Determine maximum height before scrolling
+        self.setFixedHeight(350)
+        
+    def add_download(self, worker):
+        item = QListWidgetItem()
+        widget = DownloadItemWidget(worker, self.is_dark_mode)
+        item.setSizeHint(widget.sizeHint())
+        
+        self.scroll_area.insertItem(0, item) # Add to top
+        self.scroll_area.setItemWidget(item, widget)
+        
+        # Show if hidden
+        if not self.isVisible() and self.parent():
+            # Align near the top right, relative to parent
+            parent_rect = self.parent().geometry()
+            pos = self.parent().mapToGlobal(QPoint(parent_rect.width() - self.width() - 20, 50))
+            self.move(pos)
+            self.show()

@@ -14,7 +14,7 @@ from PyQt6.QtGui import QAction, QIcon, QKeySequence, QShortcut
 from utility.utils import (resource_path, load_config, save_config, 
                    install_keyboard_hook, uninstall_keyboard_hook, _global_hook_id)
 from utility.workers import DownloadWorker, SuggestWorker
-from utility.ui_components import BrowserTab, BookmarkDialog, AddressBar
+from utility.ui_components import BrowserTab, BookmarkDialog, AddressBar, DownloadManagerDialog
 
 config = load_config()
 
@@ -144,6 +144,13 @@ class YuukaaBrowser(QMainWindow):
         a_devtools = QAction("🔧 DevTools", self)
         a_devtools.triggered.connect(lambda: self._cur_tab() and hasattr(self._cur_tab(), 'webview') and self._cur_tab().webview.open_devtools())
         menu.addAction(a_devtools)
+        
+        # Download Manager setup
+        self.download_manager = DownloadManagerDialog(self)
+        
+        dl_btn = QAction("⬇️ Downloads", self)
+        dl_btn.triggered.connect(self._toggle_downloads)
+        nav.addAction(dl_btn)
 
         menu_btn = QToolButton()
         menu_btn.setText("⚙️ Menu")
@@ -159,106 +166,9 @@ class YuukaaBrowser(QMainWindow):
         self.memory_saver_timer.timeout.connect(self._run_memory_saver)
         self.memory_saver_timer.start()
 
-        # ---- DRAG & DROP (hanya di tab bar, bukan main window) ----
-        # PENTING: Jangan setAcceptDrops(True) di main window karena akan
-        # mem-block OLE IDropTarget milik WebView2 sehingga web page
-        # tidak bisa menerima drop (seperti remove.bg dll).
-        # Kita hanya enable drag di tab_bar (area chrome kecil di atas webview).
-        self._setup_drag_overlay()
-        self.tab_bar.setAcceptDrops(True)
-        self.tab_bar.installEventFilter(self)
-
         # Home tab
         self.new_tab(url=self.get_home_url(), label="Homepage")
 
-    # ======================================
-    # DRAG & DROP  (EventFilter on tab_bar)
-    # ======================================
-    def _setup_drag_overlay(self):
-        """Overlay yang muncul saat user drag file ke tab bar."""
-        self._drag_overlay = QFrame(self.centralWidget())
-        self._drag_overlay.setObjectName("dragOverlay")
-        self._drag_overlay.setStyleSheet("""
-            QFrame#dragOverlay {
-                background-color: rgba(124, 77, 255, 0.18);
-                border: 3px dashed #a78bfa;
-                border-radius: 16px;
-            }
-        """)
-        overlay_layout = QVBoxLayout(self._drag_overlay)
-        overlay_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        icon_lbl = QLabel("📂")
-        icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon_lbl.setStyleSheet("font-size: 52px; background: transparent; border: none;")
-
-        text_lbl = QLabel("Lepaskan untuk membuka di tab baru")
-        text_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        text_lbl.setStyleSheet(
-            "color: #a78bfa; font-size: 20px; font-weight: bold; "
-            "background: transparent; border: none;"
-        )
-
-        sub_lbl = QLabel("File, gambar, atau URL")
-        sub_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        sub_lbl.setStyleSheet(
-            "color: #c4b5fd; font-size: 13px; background: transparent; border: none;"
-        )
-
-        overlay_layout.addWidget(icon_lbl)
-        overlay_layout.addWidget(text_lbl)
-        overlay_layout.addWidget(sub_lbl)
-        self._drag_overlay.hide()
-
-    def _show_drag_overlay(self, show: bool):
-        if show:
-            cw = self.centralWidget()
-            if cw:
-                self._drag_overlay.setGeometry(cw.rect())
-                self._drag_overlay.raise_()
-                self._drag_overlay.show()
-        else:
-            self._drag_overlay.hide()
-
-    def eventFilter(self, obj, event):
-        """EventFilter dipasang hanya di tab_bar untuk handle drag & drop."""
-        from PyQt6.QtCore import QEvent
-        if obj is self.tab_bar:
-            if event.type() == QEvent.Type.DragEnter:
-                mime = event.mimeData()
-                if mime.hasUrls() or mime.hasText():
-                    self._show_drag_overlay(True)
-                    event.acceptProposedAction()
-                    return True
-            elif event.type() == QEvent.Type.DragMove:
-                if event.mimeData().hasUrls() or event.mimeData().hasText():
-                    event.acceptProposedAction()
-                    return True
-            elif event.type() == QEvent.Type.DragLeave:
-                self._show_drag_overlay(False)
-                return True
-            elif event.type() == QEvent.Type.Drop:
-                self._show_drag_overlay(False)
-                mime = event.mimeData()
-                if mime.hasUrls():
-                    for url in mime.urls():
-                        if url.isLocalFile():
-                            file_url = QUrl.fromLocalFile(url.toLocalFile()).toString()
-                            label = os.path.basename(url.toLocalFile())
-                        else:
-                            file_url = url.toString()
-                            label = file_url
-                        self.new_tab(url=file_url, label=label)
-                    event.acceptProposedAction()
-                    return True
-                elif mime.hasText():
-                    text = mime.text().strip()
-                    if text:
-                        self.url_bar.setText(text)
-                        self.navigate_from_bar()
-                    event.acceptProposedAction()
-                    return True
-        return super().eventFilter(obj, event)
 
     def _run_memory_saver(self, force=False):
         # 5 minutes timeout by default
@@ -509,6 +419,15 @@ class YuukaaBrowser(QMainWindow):
         if self.tab_bar.currentIndex() == idx:
             self.setWindowTitle(f"{title} - Yuukaa Search V14")
 
+    def _toggle_downloads(self):
+        if self.download_manager.isVisible():
+            self.download_manager.hide()
+        else:
+            parent_rect = self.geometry()
+            pos = self.mapToGlobal(QPoint(parent_rect.width() - self.download_manager.width() - 20, 50))
+            self.download_manager.move(pos)
+            self.download_manager.show()
+
     def start_download(self, url, tab):
         cookies = []
         try:
@@ -523,28 +442,13 @@ class YuukaaBrowser(QMainWindow):
             
         worker = DownloadWorker(url, cookies, dl_path)
         
-        def update_progress(msg):
-            self.setWindowTitle(f"[ {msg} ] - Yuukaa Search V14")
-            
-        def on_finished(final_path):
-            self.setWindowTitle("Download Selesai! - Yuukaa Search V14")
-            QTimer.singleShot(3000, lambda: self.setWindowTitle("Yuukaa Search V14"))
-            
-        def on_error(err):
-            print("Download Error:", err)
-            self.setWindowTitle("Download Gagal! - Yuukaa Search V14")
-            QTimer.singleShot(3000, lambda: self.setWindowTitle("Yuukaa Search V14"))
-            
-        worker.progress.connect(update_progress)
-        worker.finished.connect(on_finished)
-        worker.error.connect(on_error)
-        
         if not hasattr(self, '_dl_workers'):
             self._dl_workers = []
         self._dl_workers.append(worker)
         worker.finished.connect(lambda p: self._dl_workers.remove(worker) if worker in self._dl_workers else None)
         worker.error.connect(lambda e: self._dl_workers.remove(worker) if worker in self._dl_workers else None)
         
+        self.download_manager.add_download(worker)
         worker.start()
 
     def handle_action(self, url):

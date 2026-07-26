@@ -20,7 +20,7 @@ DOWNLOAD_EXTENSIONS = (
 )
 
 class DownloadWorker(QThread):
-    progress = pyqtSignal(str)
+    progress = pyqtSignal(object)  # dict containing progress info
     finished = pyqtSignal(str)
     error = pyqtSignal(str)
 
@@ -29,59 +29,131 @@ class DownloadWorker(QThread):
         self.url = url
         self.cookies = cookies
         self.save_path = save_path
+        self._is_paused = False
+        self._is_cancelled = False
+        self._lock = threading.Lock()
+
+    def pause(self):
+        with self._lock:
+            self._is_paused = True
+
+    def resume(self):
+        with self._lock:
+            self._is_paused = False
+
+    def cancel(self):
+        with self._lock:
+            self._is_cancelled = True
 
     def run(self):
         try:
-            req = urllib.request.Request(self.url, headers={"User-Agent": "YuukaaBrowser/13.0"})
+            req = urllib.request.Request(self.url, headers={"User-Agent": "YuukaaBrowser/14.0"})
+            cookie_str = ""
             if self.cookies:
                 cookie_str = "; ".join([f"{c.name}={c.value}" for c in self.cookies])
                 req.add_header("Cookie", cookie_str)
             
+            # Initial request to get headers
+            total_size = 0
+            filename = "downloaded_file"
             with urllib.request.urlopen(req, timeout=15) as res:
-                filename = ""
                 cd = res.headers.get("Content-Disposition", "")
                 if "filename=" in cd:
                     parts = cd.split("filename=")
                     if len(parts) > 1:
                         filename = parts[1].split(";")[0].strip('"\'')
-                
-                if not filename:
+                else:
                     parsed = urlparse(self.url)
-                    filename = os.path.basename(parsed.path)
-                    if not filename:
-                        filename = "downloaded_file"
+                    bname = os.path.basename(parsed.path)
+                    if bname:
+                        filename = bname
                 
-                final_path = os.path.join(self.save_path, filename)
+                ts = res.headers.get("Content-Length")
+                total_size = int(ts) if ts else 0
+
+            final_path = os.path.join(self.save_path, filename)
+            base, ext = os.path.splitext(final_path)
+            counter = 1
+            while os.path.exists(final_path):
+                final_path = f"{base} ({counter}){ext}"
+                counter += 1
+
+            downloaded = 0
+            mode = 'wb'
+            import time
+            start_time = time.time()
+            is_chunked_done = False
+
+            while not is_chunked_done:
+                with self._lock:
+                    if self._is_cancelled:
+                        break
+                    is_paused = self._is_paused
+
+                if is_paused:
+                    self._emit_progress(filename, downloaded, total_size, 0, "Paused")
+                    time.sleep(0.5)
+                    continue
+
+                req = urllib.request.Request(self.url, headers={"User-Agent": "YuukaaBrowser/14.0"})
+                if cookie_str:
+                    req.add_header("Cookie", cookie_str)
+                if downloaded > 0:
+                    req.add_header("Range", f"bytes={downloaded}-")
+
+                try:
+                    with urllib.request.urlopen(req, timeout=15) as res:
+                        with open(final_path, mode) as f:
+                            while True:
+                                with self._lock:
+                                    if self._is_cancelled or self._is_paused:
+                                        break
+                                
+                                chunk = res.read(8192)
+                                if not chunk:
+                                    is_chunked_done = True
+                                    break
+                                
+                                f.write(chunk)
+                                downloaded += len(chunk)
+                                
+                                elapsed = time.time() - start_time
+                                speed = downloaded / elapsed if elapsed > 0 else 0
+                                self._emit_progress(filename, downloaded, total_size, speed, "Downloading")
+                except Exception as e:
+                    if not self._is_cancelled:
+                        time.sleep(2) # retry delay
+
+                if total_size > 0 and downloaded >= total_size:
+                    is_chunked_done = True
                 
-                base, ext = os.path.splitext(final_path)
-                counter = 1
-                while os.path.exists(final_path):
-                    final_path = f"{base} ({counter}){ext}"
-                    counter += 1
-                
-                total_size = res.headers.get("Content-Length")
-                total_size = int(total_size) if total_size else 0
-                downloaded = 0
-                
-                with open(final_path, 'wb') as f:
-                    while True:
-                        chunk = res.read(8192)
-                        if not chunk:
-                            break
-                        f.write(chunk)
-                        downloaded += len(chunk)
-                        
-                        mb_dl = downloaded / (1024 * 1024)
-                        if total_size > 0:
-                            pct = int((downloaded / total_size) * 100)
-                            mb_tot = total_size / (1024 * 1024)
-                            self.progress.emit(f"Downloading: {pct}% ({mb_dl:.1f}MB / {mb_tot:.1f}MB)")
-                        else:
-                            self.progress.emit(f"Downloading: {mb_dl:.1f}MB")
-                            
+                mode = 'ab'
+
+            if self._is_cancelled:
+                if os.path.exists(final_path):
+                    try:
+                        os.remove(final_path)
+                    except:
+                        pass
+                self._emit_progress(filename, 0, total_size, 0, "Cancelled")
+                self.error.emit("Download cancelled")
+            else:
+                self._emit_progress(filename, downloaded, total_size, 0, "Finished")
                 self.finished.emit(final_path)
+
         except Exception as e:
             self.error.emit(str(e))
+
+    def _emit_progress(self, filename, downloaded, total, speed, status):
+        pct = int((downloaded / total) * 100) if total > 0 else 0
+        self.progress.emit({
+            "filename": filename,
+            "pct": pct,
+            "downloaded": downloaded,
+            "total": total,
+            "speed": speed,
+            "status": status
+        })
 
 
 # ======================================
