@@ -1,0 +1,18 @@
+[package]
+name = "yuukaa-android-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "JNI bridge exposing yuukaa-core to Yuukaa Browser Android (Kotlin + Jetpack Compose)"
+
+[lib]
+name = "yuukaa_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+yuukaa-core = { path = "../yuukaa-core" }
+serde.workspace = true
+serde_json.workspace = true
+jni.workspace = true

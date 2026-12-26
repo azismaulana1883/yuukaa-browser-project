@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Yuukaa Home</title>
+  <link rel="stylesheet" href="tokens.css" />
+  <script src="vendor/gsap.min.js"></script>
+  <script src="vendor/lenis.min.js"></script>
+  <style>
+    body { position: relative; min-height: 100vh; background: var(--bg); }
+    #wallpaper-layer { position: fixed; inset: 0; z-index: 0; background-size: cover; background-position: center; display: none; }
+    #wallpaper-layer.active { display: block; }
+    #wallpaper-scrim { position: fixed; inset: 0; z-index: 0; pointer-events: none; display: none; background: rgba(245, 245, 247, 0.78); }
+    [data-theme="dark"] #wallpaper-scrim { background: rgba(4, 5, 6, 0.80); }
+
+    .page {
+      position: relative; z-index: 1; max-width: 1120px; margin: 0 auto;
+      padding: 24px 32px 80px; display: flex; flex-direction: column; gap: 24px;
+    }
+    @media (max-width: 720px) { .page { padding: 16px 16px 80px; } }
+
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 36px; }
+    .brand { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: var(--text); }
+    .top-links { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+    .top-link {
+      height: 32px; padding: 0 12px; border-radius: var(--radius-ctrl);
+      background: transparent; border: none; color: var(--text-muted);
+      font-family: inherit; font-size: 13px; font-weight: 500; cursor: pointer;
+      transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    }
+    .top-link:hover { background: var(--hover-soft); color: var(--text); }
+
+    /* Raycast asymmetric masthead: weight 400 display clock + recessed Obsidian command bar */
+    .masthead { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; flex-wrap: wrap; padding-top: 24px; }
+    [data-home-mode="zen"] .masthead { padding-top: 96px; flex-direction: column; align-items: flex-start; }
+    .clock-block { display: flex; flex-direction: column; gap: 4px; }
+    .clock {
+      font-family: var(--font-ui); font-size: 56px; line-height: 1.05; font-weight: 400;
+      letter-spacing: 0.004em; color: var(--text); font-variant-numeric: tabular-nums;
+    }
+    .date-line { font-family: var(--font-mono); font-size: 12px; color: var(--text-soft); }
+
+    .search-shell { flex: 1; min-width: 280px; max-width: 560px; position: relative; }
+    [data-home-mode="zen"] .search-shell { width: 100%; max-width: 600px; }
+    .search-box {
+      display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 12px;
+      border-radius: var(--radius-ctrl); background: var(--omnibox); box-shadow: var(--key-shadow);
+      transition: background-color var(--dur-fast) var(--ease);
+    }
+    .search-box:focus-within { background: var(--omnibox-focus); box-shadow: 0 0 0 1px var(--accent), inset 0 1px 0 rgba(255, 255, 255, 0.06); }
+    .search-box input { flex: 1; min-width: 0; background: transparent; border: none; outline: none; color: var(--text); font-size: 14px; font-family: inherit; }
+    .search-box input::placeholder { color: var(--text-soft); }
+    .eng-btn {
+      height: 28px; padding: 0 8px; border-radius: var(--radius-badge);
+      background: var(--bg-subtle); border: 1px solid var(--divider);
+      color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; font-weight: 500; cursor: pointer;
+    }
+    .eng-btn:hover { color: var(--text); }
+    .suggest-drop {
+      position: absolute; top: calc(100% + 6px); left: 0; right: 0; padding: 6px;
+      border-radius: var(--radius-card); overflow: hidden; display: none; z-index: 30;
+      background: var(--bg-card); box-shadow: var(--shadow-pop);
+    }
+    .suggest-drop.open { display: block; }
+    .sugg-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      height: 36px; padding: 0 12px; border-radius: var(--radius-ctrl); cursor: pointer; font-size: 13px; color: var(--text-muted);
+    }
+    .sugg-row:hover { background: var(--ember); color: var(--text); }
+    .sugg-val { font-family: var(--font-mono); color: var(--text-soft); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 50%; }
+
+    /* Raycast Extension-style shortcut tiles (8px tile, 9999px circular icon container) */
+    .shortcuts-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    .sc-tile {
+      position: relative; display: inline-flex; align-items: center; gap: 12px;
+      height: 48px; padding: 0 12px 0 8px; border-radius: var(--radius-ctrl);
+      background: var(--bg-card); border: 1px solid var(--divider);
+      cursor: pointer; color: var(--text);
+      transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+    }
+    .sc-tile:hover { background: var(--omnibox); border-color: var(--divider-strong); }
+    .sc-circle {
+      width: 32px; height: 32px; border-radius: var(--radius-icon); background: var(--bg-subtle);
+      display: grid; place-items: center; font-family: var(--font-mono); font-size: 12px; font-weight: 500; color: var(--btn-primary-bg);
+    }
+    [data-theme="light"] .sc-circle { color: var(--text-muted); }
+    .sc-label { font-size: 13px; font-weight: 500; white-space: nowrap; }
+    .sc-del {
+      width: 20px; height: 20px; border-radius: var(--radius-badge); border: none; background: transparent;
+      color: var(--text-soft); cursor: pointer; display: none; place-items: center;
+    }
+    .sc-tile:hover .sc-del { display: grid; }
+    .sc-del:hover { background: var(--hover); color: var(--text); }
+
+    /* Asymmetric 8 + 4 tactile key-shadow cards (16px radius) */
+    .widgets { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; align-items: start; }
+    [data-home-mode="zen"] .bento-only { display: none !important; }
+    .span-8 { grid-column: span 8; }
+    .span-4 { grid-column: span 4; display: flex; flex-direction: column; gap: 16px; }
+    @media (max-width: 860px) { .span-8, .span-4 { grid-column: span 12; } }
+
+    .card { border-radius: var(--radius-card); padding: var(--pad-card); background: var(--bg-card); box-shadow: var(--key-shadow); }
+    .card-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      margin-bottom: 16px; font-size: 14px; font-weight: 500; color: var(--text);
+    }
+    .card-badge {
+      display: inline-flex; align-items: center; height: 20px; padding: 0 6px;
+      border-radius: var(--radius-badge); background: var(--bg-subtle);
+      color: var(--text-muted); font-family: var(--font-mono); font-size: 11px;
+    }
+
+    /* Primary Moment: Session Ledger */
+    .ledger-list { border-top: 1px solid var(--divider); }
+    .ledger-row {
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center;
+      height: 40px; padding: 0 8px; border-bottom: 1px solid var(--divider); font-size: 13px;
+    }
+    .ledger-row:last-child { border-bottom: none; }
+    .ledger-row.clickable { cursor: pointer; border-radius: var(--radius-ctrl); }
+    .ledger-row.clickable:hover { background: var(--ember); }
+    .ledger-primary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+    .ledger-right { font-family: var(--font-mono); font-size: 12px; color: var(--text-soft); white-space: nowrap; }
+    .ledger-right.blk { color: var(--ok); }
+    .ledger-empty { padding: 32px 12px; text-align: center; color: var(--text-soft); font-size: 13px; }
+
+    /* Compact stats */
+    .stat-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--divider); }
+    .stat-item small { display: block; font-size: 12px; color: var(--text-soft); margin-bottom: 4px; }
+    .stat-num { font-family: var(--font-mono); font-size: 28px; line-height: 1.1; font-weight: 500; color: var(--text); font-variant-numeric: tabular-nums; }
+    .stat-num.accent { color: var(--accent); }
+    .meta-rows { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; }
+    .meta-row { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
+    .meta-row span { color: var(--text-soft); }
+    .meta-row strong { font-family: var(--font-mono); font-weight: 500; color: var(--text-muted); }
+
+    .scratch {
+      width: 100%; min-height: 120px; resize: vertical;
+      background: var(--omnibox); border: 1px solid var(--divider); border-radius: var(--radius-ctrl);
+      color: var(--text); font-family: var(--font-mono); font-size: 12px; line-height: 1.5;
+      padding: 12px; outline: none;
+    }
+    .scratch:focus { border-color: var(--accent); }
+
+    .incognito-note {
+      display: none; padding: 12px 16px; border-radius: var(--radius-ctrl);
+      background: var(--bg-card); box-shadow: var(--key-shadow);
+      color: var(--text-muted); font-size: 13px;
+    }
+    [data-incognito="true"] .incognito-note { display: block; }
+
+    /* Customize Drawer (20px Raycast modal) */
+    #customizeBtn { position: fixed; right: 24px; bottom: 20px; z-index: 25; }
+    #customizePanel {
+      position: fixed; right: 24px; bottom: 64px; z-index: 40; width: 304px;
+      border-radius: var(--radius-modal); padding: 24px; display: none; flex-direction: column; gap: 16px;
+      background: var(--bg-card); box-shadow: var(--shadow-pop);
+    }
+    #customizePanel.open { display: flex; }
+    .cp-label { font-family: var(--font-mono); font-size: 11px; color: var(--text-soft); margin-bottom: 8px; }
+    .cp-row { display: flex; align-items: center; justify-content: space-between; min-height: 28px; font-size: 13px; color: var(--text-muted); }
+
+    .modal-bg { position: fixed; inset: 0; z-index: 50; display: none; background: rgba(4, 5, 6, 0.72); align-items: center; justify-content: center; padding: 16px; }
+    .modal-bg.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 380px; border-radius: var(--radius-modal); padding: 24px;
+      display: flex; flex-direction: column; gap: 12px;
+      background: var(--bg-card); box-shadow: var(--shadow-pop);
+    }
+    .modal input {
+      width: 100%; height: 36px; padding: 0 12px; border-radius: var(--radius-ctrl);
+      background: var(--omnibox); border: 1px solid var(--divider); color: var(--text); outline: none; font-family: inherit; font-size: 13px;
+    }
+    .modal input:focus { border-color: var(--accent); }
+    .home-foot { padding-top: 8px; }
+  </style>
+</head>
+<body data-theme="dark" data-accent="coral" data-home-mode="bento" data-density="comfort">
+  <div id="wallpaper-layer"></div>
+  <div id="wallpaper-scrim"></div>
+
+  <main class="page">
+    <header class="topbar">
+      <div class="brand">
+        <svg class="brand-diamond" viewBox="0 0 16 16"><polygon points="8,1 15,8 8,15 1,8"/></svg>
+        <span>Yuukaa Browser</span>
+      </div>
+      <nav class="top-links">
+        <button class="top-link" id="modeToggleBtn">Widget</button>
+        <button class="top-link" onclick="go('yuukaa://bookmarks')">Bookmarks</button>
+        <button class="top-link" onclick="go('yuukaa://history')">History</button>
+        <button class="top-link" onclick="go('yuukaa://downloads')">Downloads</button>
+        <button class="top-link" onclick="go('yuukaa://settings')">Setelan</button>
+      </nav>
+    </header>
+
+    <div class="incognito-note">Incognito aktif — riwayat, cookie, dan log tidak disimpan ke disk. AdBlock tetap berjalan.</div>
+
+    <section class="masthead anim-enter">
+      <div class="clock-block">
+        <div class="clock" id="clock">00:00</div>
+        <div class="date-line" id="dateLine">Memuat tanggal</div>
+      </div>
+
+      <div class="search-shell">
+        <form class="search-box" id="searchForm">
+          <svg class="ico" viewBox="0 0 24 24" style="color:var(--text-soft)"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="searchInput" type="text" autocomplete="off" placeholder="Cari atau ketik URL" />
+          <button type="button" class="eng-btn" id="engineChip">DDG</button>
+        </form>
+        <div class="suggest-drop" id="suggestDrop"></div>
+      </div>
+    </section>
+
+    <div class="shortcuts-row anim-enter" id="shortcutsGrid"></div>
+
+    <section class="widgets bento-only anim-enter">
+      <div class="card span-8" id="w-ledger">
+        <div class="card-head">
+          <span id="ledgerTitle">Domain diblokir</span>
+          <div class="seg" id="ledgerSeg">
+            <button data-tab="blocked" class="active">Diblokir</button>
+            <button data-tab="recent">Riwayat</button>
+          </div>
+        </div>
+        <div class="ledger-list" id="ledgerRows"></div>
+      </div>
+
+      <div class="span-4">
+        <div class="card" id="w-shield">
+          <div class="card-head"><span>Proteksi lokal</span><span class="card-badge" id="dnsChip">AdGuard</span></div>
+          <div class="stat-pair">
+            <div class="stat-item"><small>Diblokir sesi</small><div class="stat-num accent" id="blockedCount">0</div></div>
+            <div class="stat-item"><small>Filter lokal</small><div class="stat-num" id="ruleCount">89.7k</div></div>
+          </div>
+          <div class="meta-rows" id="w-system">
+            <div class="meta-row"><span>Saran address bar</span><strong id="suggestModeLabel">Offline</strong></div>
+            <div class="meta-row"><span>Strip tracker URL</span><strong id="stripModeLabel">Aktif</strong></div>
+            <div class="meta-row"><span>Sidebar tab</span><span>Hover rail</span></div>
+          </div>
+        </div>
+
+        <div class="card" id="w-scratchpad">
+          <div class="card-head"><span>Catatan offline</span><span class="card-badge" id="scratchStatus">Lokal</span></div>
+          <textarea class="scratch" id="scratchpad" placeholder="Catatan singkat di perangkat ini"></textarea>
+        </div>
+      </div>
+    </section>
+
+    <!-- Raycast Mono Footer Meta Strip -->
+    <footer class="meta-strip home-foot anim-enter">
+      <span>v1.0.8</span><span class="sep">|</span>
+      <span>Windows 10/11</span><span class="sep">|</span>
+      <span>WebView2</span><span class="sep">|</span>
+      <span id="footRuleCount">89,735 filter lokal</span>
+    </footer>
+  </main>
+
+  <button class="btn" id="customizeBtn">
+    <svg class="ico" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+    <span>Sesuaikan</span>
+  </button>
+
+  <aside id="customizePanel">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <span style="font-size:14px;font-weight:500">Sesuaikan beranda</span>
+      <button class="btn" style="width:28px;height:28px;padding:0" id="cpClose" title="Tutup">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div>
+      <div class="cp-label">Wallpaper</div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-primary" style="flex:1" id="cpUploadBg">Pilih foto</button>
+        <button class="btn" id="cpRemoveBg">Hapus</button>
+      </div>
+    </div>
+    <div>
+      <div class="cp-label">Tema</div>
+      <div class="seg" id="cpThemeSeg" style="width:100%">
+        <button data-val="light" style="flex:1">Light</button>
+        <button data-val="dark" style="flex:1">Dark</button>
+        <button data-val="system" style="flex:1">System</button>
+      </div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <div class="cp-label" style="margin-bottom:0">Widget</div>
+      <div class="cp-row"><span>Pintasan</span><label class="switch"><input type="checkbox" id="wgShortcuts"><span class="switch-track"></span></label></div>
+      <div class="cp-row"><span>Proteksi lokal</span><label class="switch"><input type="checkbox" id="wgShield"><span class="switch-track"></span></label></div>
+      <div class="cp-row"><span>Ledger sesi</span><label class="switch"><input type="checkbox" id="wgRecent"><span class="switch-track"></span></label></div>
+      <div class="cp-row"><span>Catatan offline</span><label class="switch"><input type="checkbox" id="wgScratch"><span class="switch-track"></span></label></div>
+      <div class="cp-row"><span>Ringkasan sistem</span><label class="switch"><input type="checkbox" id="wgSystem"><span class="switch-track"></span></label></div>
+    </div>
+  </aside>
+
+  <div class="modal-bg" id="shortcutModal">
+    <div class="modal">
+      <span style="font-size:14px;font-weight:500">Tambah pintasan</span>
+      <input id="scTitle" placeholder="Nama" />
+      <input id="scUrl" placeholder="URL" />
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">
+        <button class="btn" id="scCancel">Batal</button>
+        <button class="btn btn-primary" id="scSave">Simpan</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const CLOSE_SVG = '<svg class="ico" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+    const ENGINES = [{ id: 'duckduckgo', short: 'DDG' }, { id: 'google', short: 'Google' }, { id: 'brave', short: 'Brave' }, { id: 'startpage', short: 'Start' }, { id: 'bing', short: 'Bing' }];
+    const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    let ledgerTab = 'blocked';
+    let state = window.__YUUKAA_INIT__ || {
+      theme_mode: 'system', effective_theme: 'dark', accent: 'coral', home_mode: 'bento',
+      search_engine: 'duckduckgo', online_suggest_opt_in: false, dns_label: 'AdGuard',
+      rule_count: 0, blocked_count: 0, recent_blocks: [], incognito: false,
+      strip_tracking_params: true, scratchpad: '', bg_data_url: '', shortcuts: [],
+      bookmarks: [], history: [],
+      bento_widgets: { shortcuts: true, shield_pulse: true, recent_tabs: true, scratchpad: true, system_pulse: true }
+    };
+    const sysMq = window.matchMedia('(prefers-color-scheme: dark)');
+    function resolveEff() {
+      const m = state.theme_mode || state.theme || 'system';
+      return m === 'light' ? 'light' : m === 'dark' ? 'dark' : (state.effective_theme || (sysMq.matches ? 'dark' : 'light'));
+    }
+    function post(msg) { try { if (window.ipc?.postMessage) window.ipc.postMessage(JSON.stringify(msg)); else if (window.chrome?.webview?.postMessage) window.chrome.webview.postMessage(JSON.stringify(msg)); } catch (_) {} }
+    function go(url) { if (window.ipc || window.chrome?.webview) post({ type: 'navigate', url }); else location.href = url; }
+    function esc(s) { return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+    function fmtCount(n) { return n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n); }
+
+    function applyState() {
+      const b = document.body;
+      b.dataset.theme = resolveEff();
+      b.dataset.accent = state.accent || 'coral';
+      b.dataset.homeMode = state.home_mode || 'bento';
+      b.dataset.incognito = state.incognito ? 'true' : 'false';
+
+      const wp = document.getElementById('wallpaper-layer');
+      const sc = document.getElementById('wallpaper-scrim');
+      if (state.bg_data_url) { wp.style.backgroundImage = `url("${state.bg_data_url}")`; wp.classList.add('active'); sc.style.display = 'block'; }
+      else { wp.style.backgroundImage = ''; wp.classList.remove('active'); sc.style.display = 'none'; }
+
+      const rc = state.rule_count || 89735;
+      document.getElementById('modeToggleBtn').textContent = state.home_mode === 'zen' ? 'Ringkas' : 'Widget';
+      document.getElementById('blockedCount').textContent = String(state.blocked_count || 0);
+      document.getElementById('ruleCount').textContent = fmtCount(rc);
+      document.getElementById('footRuleCount').textContent = rc.toLocaleString() + ' filter lokal';
+      document.getElementById('dnsChip').textContent = (state.dns_label || 'System').split(' ')[0];
+      document.getElementById('suggestModeLabel').textContent = state.online_suggest_opt_in ? 'DuckDuckGo' : 'Offline';
+      document.getElementById('stripModeLabel').textContent = state.strip_tracking_params ? 'Aktif' : 'Nonaktif';
+
+      const sp = document.getElementById('scratchpad');
+      if (document.activeElement !== sp) sp.value = state.scratchpad || '';
+      const eng = ENGINES.find(e => e.id === state.search_engine) || ENGINES[0];
+      document.getElementById('engineChip').textContent = eng.short;
+      const curMode = state.theme_mode || state.theme || 'system';
+      document.querySelectorAll('#cpThemeSeg button').forEach(btn => btn.classList.toggle('active', btn.dataset.val === curMode));
+
+      const w = state.bento_widgets || {};
+      const showSc = w.shortcuts !== false, showSh = w.shield_pulse !== false, showRec = w.recent_tabs !== false, showSp = w.scratchpad !== false, showSys = w.system_pulse !== false;
+      document.getElementById('shortcutsGrid').style.display = showSc ? 'flex' : 'none';
+      document.getElementById('w-shield').style.display = showSh ? '' : 'none';
+      document.getElementById('w-ledger').style.display = showRec ? '' : 'none';
+      document.getElementById('w-scratchpad').style.display = showSp ? '' : 'none';
+      document.getElementById('w-system').style.display = showSys ? '' : 'none';
+      document.getElementById('wgShortcuts').checked = showSc;
+      document.getElementById('wgShield').checked = showSh;
+      document.getElementById('wgRecent').checked = showRec;
+      document.getElementById('wgScratch').checked = showSp;
+      document.getElementById('wgSystem').checked = showSys;
+
+      renderShortcuts();
+      renderLedger();
+    }
+
+    function renderShortcuts() {
+      const grid = document.getElementById('shortcutsGrid');
+      grid.innerHTML = '';
+      (state.shortcuts || []).forEach((s, idx) => {
+        const tile = document.createElement('div');
+        tile.className = 'sc-tile';
+        tile.innerHTML = `<div class="sc-circle">${esc((s.title || '?').trim().charAt(0).toUpperCase())}</div><span class="sc-label">${esc(s.title)}</span><button class="sc-del" title="Hapus">${CLOSE_SVG}</button>`;
+        tile.onclick = (e) => {
+          if (e.target.closest('.sc-del')) { e.stopPropagation(); state.shortcuts.splice(idx, 1); post({ type: 'save_shortcuts', shortcuts: state.shortcuts }); renderShortcuts(); return; }
+          go(s.url);
+        };
+        grid.appendChild(tile);
+      });
+      const add = document.createElement('div');
+      add.className = 'sc-tile';
+      add.id = 'addShortcutBtn';
+      add.innerHTML = `<div class="sc-circle"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></div><span class="sc-label" style="color:var(--text-muted)">Tambah</span>`;
+      add.onclick = () => { document.getElementById('shortcutModal').classList.add('open'); document.getElementById('scTitle').focus(); };
+      grid.appendChild(add);
+    }
+
+    function renderLedger() {
+      const el = document.getElementById('ledgerRows');
+      document.querySelectorAll('#ledgerSeg button').forEach(b => b.classList.toggle('active', b.dataset.tab === ledgerTab));
+      if (ledgerTab === 'blocked') {
+        document.getElementById('ledgerTitle').textContent = 'Domain diblokir';
+        const blks = (state.recent_blocks || []).slice(-8).reverse();
+        el.innerHTML = blks.length
+          ? blks.map(b => `<div class="ledger-row"><span class="ledger-primary mono">${esc(b.domain)}</span><span class="ledger-right blk">${esc(b.reason || 'filter')}</span></div>`).join('')
+          : '<div class="ledger-empty">Belum ada domain diblokir pada sesi ini</div>';
+      } else {
+        document.getElementById('ledgerTitle').textContent = 'Riwayat dan bookmark';
+        const list = [];
+        (state.history || []).slice(0, 6).forEach(h => list.push({ title: h.title || h.url, url: h.url, tag: 'Riwayat' }));
+        (state.bookmarks || []).slice(0, 6).forEach(bm => { if (!list.some(x => x.url === bm.url)) list.push({ title: bm.title || bm.url, url: bm.url, tag: 'Bookmark' }); });
+        el.innerHTML = list.length
+          ? list.slice(0, 8).map(it => `<div class="ledger-row clickable" data-url="${esc(it.url)}"><span class="ledger-primary">${esc(it.title)}</span><span class="ledger-right">${it.tag}</span></div>`).join('')
+          : '<div class="ledger-empty">Belum ada riwayat lokal</div>';
+        el.querySelectorAll('.ledger-row[data-url]').forEach(r => { r.onclick = () => go(r.dataset.url); });
+      }
+    }
+    document.querySelectorAll('#ledgerSeg button').forEach(btn => { btn.onclick = () => { ledgerTab = btn.dataset.tab; renderLedger(); }; });
+
+    function tickClock() {
+      const d = new Date();
+      document.getElementById('clock').textContent = `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+      document.getElementById('dateLine').textContent = d.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    }
+
+    const cp = document.getElementById('customizePanel');
+    document.getElementById('customizeBtn').onclick = () => {
+      const willOpen = !cp.classList.contains('open');
+      cp.classList.toggle('open');
+      if (willOpen && !REDUCED_MOTION && window.gsap) {
+        window.gsap.fromTo(cp, { opacity: 0, y: 8 }, { opacity: 1, y: 0, duration: 0.18, ease: 'power2.out' });
+      }
+    };
+    document.getElementById('cpClose').onclick = () => cp.classList.remove('open');
+    document.getElementById('cpUploadBg').onclick = () => post({ type: 'pick_bg' });
+    document.getElementById('cpRemoveBg').onclick = () => { state.bg_data_url = ''; applyState(); post({ type: 'update_setting', key: 'bg_image', value: '' }); };
+    document.querySelectorAll('#cpThemeSeg button').forEach(btn => {
+      btn.onclick = () => { state.theme_mode = btn.dataset.val; delete state.effective_theme; applyState(); post({ type: 'update_setting', key: 'theme', value: btn.dataset.val }); };
+    });
+    function saveWidgets() {
+      state.bento_widgets = {
+        shortcuts: document.getElementById('wgShortcuts').checked,
+        shield_pulse: document.getElementById('wgShield').checked,
+        recent_tabs: document.getElementById('wgRecent').checked,
+        scratchpad: document.getElementById('wgScratch').checked,
+        system_pulse: document.getElementById('wgSystem').checked
+      };
+      applyState();
+      post({ type: 'save_bento_widgets', widgets: state.bento_widgets });
+    }
+    ['wgShortcuts','wgShield','wgRecent','wgScratch','wgSystem'].forEach(id => { document.getElementById(id).onchange = saveWidgets; });
+
+    document.getElementById('modeToggleBtn').onclick = () => { state.home_mode = state.home_mode === 'zen' ? 'bento' : 'zen'; applyState(); post({ type: 'update_setting', key: 'home_mode', value: state.home_mode }); };
+    document.getElementById('engineChip').onclick = () => { const i = ENGINES.findIndex(e => e.id === state.search_engine); state.search_engine = ENGINES[(i + 1) % ENGINES.length].id; applyState(); post({ type: 'update_setting', key: 'search_engine', value: state.search_engine }); };
+    document.getElementById('searchForm').onsubmit = (e) => { e.preventDefault(); const v = document.getElementById('searchInput').value.trim(); if (v) go(v); };
+
+    const sInput = document.getElementById('searchInput');
+    const sDrop = document.getElementById('suggestDrop');
+    sInput.addEventListener('input', () => {
+      const q = sInput.value.trim().toLowerCase();
+      if (!q) { sDrop.classList.remove('open'); return; }
+      const out = [];
+      (state.shortcuts || []).forEach(s => { if (s.title.toLowerCase().includes(q) || s.url.toLowerCase().includes(q)) out.push({ title: s.title, value: s.url }); });
+      (state.bookmarks || []).forEach(b => { if ((b.title.toLowerCase().includes(q) || b.url.toLowerCase().includes(q)) && !out.some(x => x.value === b.url)) out.push({ title: b.title, value: b.url }); });
+      (state.history || []).forEach(h => { if ((h.title.toLowerCase().includes(q) || h.url.toLowerCase().includes(q)) && !out.some(x => x.value === h.url)) out.push({ title: h.title, value: h.url }); });
+      const list = out.slice(0, 6);
+      if (!list.length) { sDrop.classList.remove('open'); return; }
+      sDrop.innerHTML = list.map(it => `<div class="sugg-row" data-v="${esc(it.value)}"><span>${esc(it.title)}</span><span class="sugg-val">${esc(it.value)}</span></div>`).join('');
+      sDrop.querySelectorAll('.sugg-row').forEach(r => { r.onclick = () => go(r.dataset.v); });
+      sDrop.classList.add('open');
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.search-shell')) sDrop.classList.remove('open');
+      if (!e.target.closest('#customizePanel') && !e.target.closest('#customizeBtn')) cp.classList.remove('open');
+    });
+
+    let scT;
+    document.getElementById('scratchpad').addEventListener('input', (e) => {
+      document.getElementById('scratchStatus').textContent = 'Menyimpan';
+      clearTimeout(scT);
+      const val = e.target.value;
+      scT = setTimeout(() => { post({ type: 'update_setting', key: 'scratchpad', value: val }); document.getElementById('scratchStatus').textContent = 'Lokal'; }, 300);
+    });
+    document.getElementById('scCancel').onclick = () => document.getElementById('shortcutModal').classList.remove('open');
+    document.getElementById('scSave').onclick = () => {
+      const title = document.getElementById('scTitle').value.trim();
+      let url = document.getElementById('scUrl').value.trim();
+      if (!url) return;
+      if (!/^https?:\/\//i.test(url) && !url.startsWith('yuukaa://')) url = (url.startsWith('localhost') || url.startsWith('127.')) ? 'http://' + url : 'https://' + url;
+      state.shortcuts.push({ title: title || url, url, pinned: false });
+      post({ type: 'save_shortcuts', shortcuts: state.shortcuts });
+      document.getElementById('scTitle').value = ''; document.getElementById('scUrl').value = '';
+      document.getElementById('shortcutModal').classList.remove('open');
+      renderShortcuts();
+    };
+
+    // Respect prefers-reduced-motion per gsap-core and tempus rules.
+    if (!REDUCED_MOTION && window.gsap) {
+      const mm = window.gsap.matchMedia();
+      mm.add('(prefers-reduced-motion: no-preference)', () => {
+        window.gsap.from('.anim-enter', { opacity: 0, y: 8, duration: 0.24, stagger: 0.05, ease: 'power2.out', clearProps: 'transform,opacity' });
+      });
+    }
+    if (!REDUCED_MOTION && window.Lenis) {
+      const lenis = new window.Lenis({ duration: 0.9, smoothWheel: true });
+      const tick = (t) => { lenis.raf(t); window.__yuukaaRaf = requestAnimationFrame(tick); };
+      window.__yuukaaRaf = requestAnimationFrame(tick);
+      window.addEventListener('beforeunload', () => { cancelAnimationFrame(window.__yuukaaRaf); lenis.destroy(); });
+    }
+
+    sysMq.addEventListener('change', () => { if ((state.theme_mode || 'system') === 'system') applyState(); });
+    window.__yuukaaReceiveState = (next) => { state = Object.assign(state, next); applyState(); };
+    tickClock(); setInterval(tickClock, 20000); applyState();
+  </script>
+</body>
+</html>

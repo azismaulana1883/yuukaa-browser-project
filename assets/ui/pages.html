@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Yuukaa Browser</title>
+  <link rel="stylesheet" href="tokens.css" />
+  <script src="vendor/lenis.min.js"></script>
+  <style>
+    .wrap { max-width: 880px; margin: 0 auto; padding: 24px 24px 64px; display: flex; flex-direction: column; gap: 16px; }
+    .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .head h1 { font-size: 24px; font-weight: 400; letter-spacing: 0.004em; color: var(--text); }
+    .search-row input {
+      width: 100%; height: 40px; padding: 0 12px; border-radius: var(--radius-ctrl);
+      background: var(--omnibox); border: 1px solid var(--divider); color: var(--text);
+      outline: none; font-family: inherit; font-size: 13px;
+      transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+    }
+    .search-row input:hover { background: var(--omnibox-hover); border-color: var(--divider-strong); }
+    .search-row input:focus { background: var(--omnibox-focus); border-color: var(--accent); }
+    .chip {
+      display: inline-flex; align-items: center; height: 20px; padding: 0 6px;
+      border-radius: var(--radius-badge); background: var(--bg-subtle); border: 1px solid var(--divider);
+      color: var(--text-muted); font-family: var(--font-mono); font-size: 11px;
+    }
+    .card { border-radius: var(--radius-card); overflow: hidden; }
+    .item {
+      display: flex; align-items: center; justify-content: space-between; gap: 16px;
+      min-height: 56px; padding: 12px 20px; border-bottom: 1px solid var(--divider);
+      transition: background-color var(--dur-fast) var(--ease);
+    }
+    .item:last-child { border-bottom: none; }
+    .item:hover { background: var(--ember); }
+    .item-main { flex: 1; min-width: 0; cursor: pointer; }
+    .item-title { font-weight: 500; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+    .item-sub { font-family: var(--font-mono); color: var(--text-soft); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 4px; }
+    .prog-track { height: 4px; border-radius: 4px; background: var(--bg-subtle); margin-top: 8px; overflow: hidden; }
+    .prog-fill { height: 100%; border-radius: 4px; background: var(--accent); }
+    .blocked-card { padding: 32px 24px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+    .empty { padding: 32px; text-align: center; color: var(--text-soft); font-size: 13px; }
+  </style>
+</head>
+<body data-theme="dark" data-accent="coral">
+  <main class="wrap" id="app"></main>
+  <script>
+    const state = window.__YUUKAA_INIT__ || { page: 'bookmarks', theme_mode: 'system', effective_theme: 'dark', accent: 'coral' };
+    const sysMq = window.matchMedia('(prefers-color-scheme: dark)');
+    function applyTheme() {
+      const m = state.theme_mode || state.theme || 'system';
+      document.body.dataset.theme = m === 'light' ? 'light' : m === 'dark' ? 'dark' : (state.effective_theme || (sysMq.matches ? 'dark' : 'light'));
+      document.body.dataset.accent = state.accent || 'coral';
+    }
+    function post(msg) {
+      try {
+        if (window.ipc?.postMessage) window.ipc.postMessage(JSON.stringify(msg));
+        else if (window.chrome?.webview?.postMessage) window.chrome.webview.postMessage(JSON.stringify(msg));
+      } catch (_) {}
+    }
+    function esc(s) { return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+    function render() {
+      applyTheme();
+      const app = document.getElementById('app');
+      const p = state.page;
+      if (p === 'bookmarks') {
+        document.title = 'Bookmarks — Yuukaa';
+        const q = (window.__q || '').toLowerCase();
+        const filtered = (state.bookmarks || []).filter(b => b.title.toLowerCase().includes(q) || b.url.toLowerCase().includes(q) || (b.folder || '').toLowerCase().includes(q));
+        app.innerHTML = `
+          <div class="head"><h1>Bookmarks</h1><button class="btn" onclick="post({type:'navigate',url:'yuukaa://home'})">Kembali ke home</button></div>
+          <div class="search-row"><input id="qIn" placeholder="Cari bookmark" value="${esc(window.__q || '')}" /></div>
+          <div class="card surface">${filtered.length ? filtered.map(b => `
+            <div class="item">
+              <div class="item-main" onclick="post({type:'navigate',url:${JSON.stringify(b.url)}})">
+                <div class="item-title">${esc(b.title)} <span class="chip" style="margin-left:8px">${esc(b.folder || 'All Bookmarks')}</span></div>
+                <div class="item-sub">${esc(b.url)}</div>
+              </div>
+              <button class="btn btn-danger" onclick="post({type:'remove_bookmark',url:${JSON.stringify(b.url)}})">Hapus</button>
+            </div>`).join('') : '<div class="empty">Belum ada bookmark tersimpan</div>'}
+          </div>`;
+        wireSearch();
+      } else if (p === 'history') {
+        document.title = 'History — Yuukaa';
+        const q = (window.__q || '').toLowerCase();
+        const filtered = (state.history || []).filter(h => h.title.toLowerCase().includes(q) || h.url.toLowerCase().includes(q));
+        app.innerHTML = `
+          <div class="head"><h1>Riwayat lokal</h1>
+            <div style="display:flex;gap:8px">
+              <button class="btn btn-danger" onclick="post({type:'clear_history'})">Hapus semua</button>
+              <button class="btn" onclick="post({type:'navigate',url:'yuukaa://home'})">Home</button>
+            </div>
+          </div>
+          <div class="search-row"><input id="qIn" placeholder="Cari riwayat" value="${esc(window.__q || '')}" /></div>
+          <div class="card surface">${filtered.length ? filtered.map(h => `
+            <div class="item">
+              <div class="item-main" onclick="post({type:'navigate',url:${JSON.stringify(h.url)}})">
+                <div class="item-title">${esc(h.title)}</div>
+                <div class="item-sub">${esc(h.url)}</div>
+              </div>
+            </div>`).join('') : '<div class="empty">Riwayat kosong</div>'}
+          </div>`;
+        wireSearch();
+      } else if (p === 'downloads') {
+        document.title = 'Downloads — Yuukaa';
+        const dls = state.downloads || [];
+        app.innerHTML = `
+          <div class="head"><h1>Downloads</h1><button class="btn" onclick="post({type:'navigate',url:'yuukaa://home'})">Home</button></div>
+          <div class="card surface">${dls.length ? dls.map(d => {
+            const pct = d.total_bytes > 0 ? Math.min(100, Math.round((d.downloaded_bytes * 100) / d.total_bytes)) : (d.status === 'completed' ? 100 : 0);
+            const mb = (d.downloaded_bytes / 1048576).toFixed(2);
+            const tot = d.total_bytes > 0 ? (d.total_bytes / 1048576).toFixed(2) + ' MB' : '-';
+            return `<div class="item">
+              <div class="item-main">
+                <div class="item-title">${esc(d.filename)} <span class="chip" style="margin-left:8px">${esc(d.status)}</span></div>
+                <div class="item-sub tabular">${mb} MB / ${tot} ${d.error ? '· ' + esc(d.error) : ''}</div>
+                <div class="prog-track"><div class="prog-fill" style="width:${pct}%"></div></div>
+              </div>
+              <div style="display:flex;gap:8px">
+                ${d.status === 'downloading' ? `<button class="btn" onclick="post({type:'dl_pause',id:${JSON.stringify(d.id)}})">Jeda</button>` : ''}
+                ${d.status === 'paused' ? `<button class="btn" onclick="post({type:'dl_resume',id:${JSON.stringify(d.id)}})">Lanjut</button>` : ''}
+                ${(d.status === 'downloading' || d.status === 'paused') ? `<button class="btn btn-danger" onclick="post({type:'dl_cancel',id:${JSON.stringify(d.id)}})">Batal</button>` : ''}
+              </div>
+            </div>`;
+          }).join('') : '<div class="empty">Belum ada unduhan pada sesi ini</div>'}</div>`;
+      } else if (p === 'blocked') {
+        document.title = 'Diblokir — Yuukaa';
+        app.innerHTML = `
+          <div class="card surface blocked-card">
+            <h1 style="font-size:20px;font-weight:500">Halaman diblokir AdBlock</h1>
+            <p style="color:var(--text-muted);max-width:480px">${esc(state.reason || 'Domain terdaftar sebagai iklan atau pelacak')}</p>
+            <code class="chip">${esc(state.blocked_url || '')}</code>
+            <div style="display:flex;gap:8px;margin-top:8px">
+              <button class="btn btn-primary" onclick="post({type:'navigate',url:'yuukaa://home'})">Kembali</button>
+              <button class="btn" onclick="post({type:'allow_once_and_go',url:${JSON.stringify(state.blocked_url || '')}})">Izinkan situs</button>
+            </div>
+          </div>`;
+      }
+    }
+    function wireSearch() {
+      const inp = document.getElementById('qIn');
+      if (!inp) return;
+      inp.oninput = (e) => {
+        window.__q = e.target.value;
+        const pos = e.target.selectionStart;
+        render();
+        const next = document.getElementById('qIn');
+        if (next) { next.focus(); next.setSelectionRange(pos, pos); }
+      };
+    }
+    sysMq.addEventListener('change', () => { if ((state.theme_mode || state.theme || 'system') === 'system') applyTheme(); });
+    window.__yuukaaReceiveState = (next) => { Object.assign(state, next); render(); };
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches && window.Lenis) {
+      const lenis = new window.Lenis({ duration: 0.9, smoothWheel: true });
+      const tick = (t) => { lenis.raf(t); window.__yuukaaRaf = requestAnimationFrame(tick); };
+      window.__yuukaaRaf = requestAnimationFrame(tick);
+      window.addEventListener('beforeunload', () => { cancelAnimationFrame(window.__yuukaaRaf); lenis.destroy(); });
+    }
+    render();
+  </script>
+</body>
+</html>

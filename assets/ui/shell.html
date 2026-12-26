@@ -1,0 +1,818 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Yuukaa Browser</title>
+  <link rel="stylesheet" href="tokens.css" />
+  <script src="vendor/motion.min.js"></script>
+  <style>
+    html, body { width: 100%; height: 100%; overflow: hidden; user-select: none; background: var(--frame); }
+    .shell {
+      width: 100vw; height: 100vh; display: grid;
+      grid-template-columns: 1fr;
+      grid-template-rows: auto auto 1fr auto;
+      grid-template-areas: "tabbar" "navbar" "workspace" "console";
+    }
+    body[data-layout="vertical"] .shell {
+      grid-template-columns: 56px 1fr;
+      grid-template-rows: auto 1fr auto;
+      grid-template-areas: "sidebar navbar" "sidebar workspace" "sidebar console";
+    }
+    body[data-layout="vertical"].sb-hover .shell {
+      grid-template-columns: 240px 1fr;
+    }
+    body[data-console-dock="right"] .shell {
+      grid-template-columns: 1fr 360px;
+      grid-template-rows: auto auto 1fr;
+      grid-template-areas: "tabbar tabbar" "navbar navbar" "workspace console";
+    }
+    body[data-layout="vertical"][data-console-dock="right"] .shell {
+      grid-template-columns: 56px 1fr 360px;
+      grid-template-rows: auto 1fr;
+      grid-template-areas: "sidebar navbar navbar" "sidebar workspace console";
+    }
+    body[data-layout="vertical"].sb-hover[data-console-dock="right"] .shell {
+      grid-template-columns: 240px 1fr 360px;
+    }
+    body:not([data-console-open="true"]) #consoleDock { display: none; }
+
+    /* overflow:hidden avoids 1px scrollbar quirks in WebView2 when tabs dynamically shrink */
+    #tabbar {
+      grid-area: tabbar; display: flex; align-items: flex-end; gap: 4px;
+      padding: 4px 8px 0; background: var(--frame);
+      min-height: calc(var(--tab-h) + 4px);
+      box-shadow: inset 0 -1px 0 var(--divider);
+      overflow: hidden;
+    }
+    body[data-layout="vertical"] #tabbar { display: none; }
+
+    .tab-list { display: flex; align-items: flex-end; gap: 4px; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+
+    .tab-pill {
+      position: relative; display: flex; align-items: center; gap: 8px;
+      height: var(--tab-h); padding: 0 8px 0 10px; width: 220px; min-width: 56px; flex: 0 1 220px;
+      border-radius: 8px 8px 0 0;
+      border: 1px solid transparent; border-bottom: none;
+      color: var(--text-soft); font-size: 12px; font-weight: 400; cursor: pointer;
+      overflow: hidden;
+      transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+    }
+    .tab-pill:not(.active):not(:hover) .t-close { display: none; }
+    .tab-pill:hover { background: var(--hover-soft); color: var(--text-muted); }
+    .tab-pill.active {
+      background: var(--toolbar); color: var(--text); font-weight: 500;
+      border-color: var(--divider); z-index: 2;
+    }
+    .tab-pill.active::before {
+      content: ""; position: absolute; left: 8px; right: 8px; top: 0; height: 2px;
+      border-radius: 0 0 2px 2px; background: var(--accent);
+    }
+    .tab-mark {
+      width: 16px; height: 16px; border-radius: var(--radius-icon); flex-shrink: 0;
+      display: grid; place-items: center; background: var(--bg-subtle);
+      color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; font-weight: 500;
+    }
+    .tab-pill.active .tab-mark { background: var(--ember); color: var(--accent); }
+    .tab-fav { width: 16px; height: 16px; border-radius: 4px; object-fit: contain; flex-shrink: 0; }
+    .tab-pill .t-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .t-close {
+      width: 20px; height: 20px; border-radius: 4px; border: none; background: transparent;
+      color: var(--text-soft); cursor: pointer; display: grid; place-items: center; flex-shrink: 0;
+      transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    }
+    .t-close:hover { background: var(--hover); color: var(--text); }
+    .t-close svg { pointer-events: none; }
+    .tab-act { margin-bottom: 4px; }
+
+    /* Vertical Sidebar: Chrome-style collapsed 56px favicon rail -> hover expand 240px */
+    #sidebar {
+      grid-area: sidebar; display: none; flex-direction: column; gap: 8px;
+      padding: 8px; background: var(--frame); border-right: 1px solid var(--divider);
+      overflow-y: auto; overflow-x: hidden;
+    }
+    body[data-layout="vertical"] #sidebar { display: flex; }
+    body[data-layout="vertical"].sb-hover #sidebar { padding: 12px; }
+
+    .side-top { display: flex; align-items: center; justify-content: center; min-height: 36px; }
+    body[data-layout="vertical"].sb-hover .side-top { justify-content: space-between; }
+    .side-brand { display: none; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: var(--text); }
+    body[data-layout="vertical"].sb-hover .side-brand { display: flex; }
+
+    .side-tabs { display: flex; flex-direction: column; gap: 4px; }
+    .side-tab {
+      position: relative; display: flex; align-items: center; justify-content: center; gap: 12px;
+      width: 40px; height: 40px; padding: 0; border-radius: var(--radius-ctrl);
+      color: var(--text-muted); cursor: pointer; font-size: 13px; border: 1px solid transparent;
+      transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+    }
+    body[data-layout="vertical"].sb-hover .side-tab {
+      width: 100%; height: 36px; justify-content: flex-start; padding: 0 8px 0 12px;
+    }
+    .side-tab .tab-fav, .side-tab .tab-mark { width: 20px; height: 20px; }
+    .side-tab .s-title, .side-tab .t-close { display: none; }
+    body[data-layout="vertical"].sb-hover .side-tab .s-title {
+      display: block; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    body[data-layout="vertical"].sb-hover .side-tab:hover .t-close,
+    body[data-layout="vertical"].sb-hover .side-tab.active .t-close { display: grid; }
+    .side-tab:hover { background: var(--hover-soft); color: var(--text); }
+    .side-tab.active { background: var(--bg-subtle); color: var(--text); font-weight: 500; border-color: var(--divider); }
+    .side-tab.active::before {
+      content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px;
+      border-radius: 2px; background: var(--accent);
+    }
+
+    .side-add {
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+      width: 40px; height: 36px; border-radius: var(--radius-ctrl);
+      border: 1px solid var(--divider); background: var(--omnibox); color: var(--text-muted);
+      cursor: pointer; font-family: inherit; font-size: 13px; font-weight: 500;
+      transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    }
+    .side-add:hover { background: var(--hover-soft); color: var(--text); }
+    .side-add .side-lbl { display: none; }
+    body[data-layout="vertical"].sb-hover .side-add { width: 100%; justify-content: flex-start; padding: 0 12px; }
+    body[data-layout="vertical"].sb-hover .side-add .side-lbl { display: inline; }
+
+    .side-foot {
+      margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 4px;
+      padding-top: 8px; border-top: 1px solid var(--divider);
+    }
+    body[data-layout="vertical"].sb-hover .side-foot { flex-direction: row; justify-content: space-between; }
+    .side-extra { display: none; }
+    body[data-layout="vertical"].sb-hover .side-extra { display: grid; }
+
+    /* Instrument Toolbar & Address Bar */
+    #navbar {
+      grid-area: navbar; display: flex; align-items: center; gap: 4px;
+      padding: 0 8px; height: var(--nav-h);
+      background: var(--toolbar); border-bottom: 1px solid var(--divider);
+    }
+    .icon-btn {
+      position: relative; width: 32px; height: 32px; border-radius: var(--radius-ctrl);
+      border: none; background: transparent; color: var(--text-muted);
+      cursor: pointer; display: grid; place-items: center; flex-shrink: 0;
+      transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    }
+    .icon-btn:hover { background: var(--hover-soft); color: var(--text); }
+    .icon-btn.active { background: var(--bg-subtle); color: var(--text); }
+    .icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .status-dot {
+      position: absolute; top: 4px; right: 4px; width: 8px; height: 8px;
+      border-radius: 9999px; background: var(--accent); display: none;
+    }
+    .status-dot.info { background: var(--info); }
+    .status-dot.show { display: block; }
+
+    .omni-wrap {
+      flex: 1; display: flex; align-items: center; gap: 4px; min-width: 160px; margin: 0 4px;
+      height: 32px; border-radius: var(--radius-ctrl); padding: 0 4px;
+      background: var(--omnibox); border: 1px solid var(--divider);
+      transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+    }
+    .omni-wrap:hover { background: var(--omnibox-hover); border-color: var(--divider-strong); }
+    .omni-wrap:focus-within { background: var(--omnibox-focus); border-color: var(--accent); }
+    .omni-lead, .omni-star {
+      width: 24px; height: 24px; border-radius: 6px; border: none; background: transparent;
+      color: var(--text-soft); display: grid; place-items: center; cursor: pointer; flex-shrink: 0;
+      transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    }
+    .omni-lead:hover, .omni-star:hover { background: var(--hover-soft); color: var(--text); }
+    #omniInput {
+      flex: 1; min-width: 0; background: transparent; border: none; outline: none;
+      color: var(--text); font-family: inherit; font-size: 13px; user-select: text;
+    }
+    #omniInput::placeholder { color: var(--text-soft); }
+
+    .shield-meta {
+      height: 24px; padding: 0 8px; border-radius: var(--radius-badge); border: none;
+      background: transparent; color: var(--text-soft);
+      font-family: var(--font-mono); font-size: 12px; font-variant-numeric: tabular-nums;
+      display: inline-flex; align-items: center; gap: 4px; cursor: pointer; flex-shrink: 0;
+      transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    }
+    .shield-meta:hover { background: var(--hover-soft); color: var(--text); }
+    .shield-meta.blocking { color: var(--ok); }
+    .shield-dot { width: 6px; height: 6px; border-radius: 9999px; background: var(--divider-strong); }
+    .shield-meta.blocking .shield-dot { background: var(--ok); }
+
+    #viewportSlot { grid-area: workspace; position: relative; background: var(--bg); }
+
+    #statusPill {
+      position: fixed; top: calc(var(--tab-h) + var(--nav-h) + 16px); left: 50%; transform: translateX(-50%);
+      display: none; z-index: 60; padding: 8px 12px; border-radius: var(--radius-ctrl);
+      background: var(--bg-card); box-shadow: var(--shadow-pop);
+      color: var(--text); font-family: var(--font-mono); font-size: 12px;
+    }
+    #statusPill.show { display: block; }
+
+    /* Console Dock */
+    #consoleDock {
+      grid-area: console; display: flex; flex-direction: column; height: 224px;
+      background: var(--frame); border-top: 1px solid var(--divider); user-select: text;
+    }
+    body[data-console-dock="right"] #consoleDock { height: auto; border-top: none; border-left: 1px solid var(--divider); }
+    .c-head {
+      display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 8px;
+      border-bottom: 1px solid var(--divider); background: var(--toolbar);
+    }
+    .c-tab {
+      height: 24px; padding: 0 8px; border-radius: var(--radius-badge); border: none;
+      background: transparent; color: var(--text-soft); font-family: inherit;
+      font-size: 12px; font-weight: 500; cursor: pointer;
+      transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    }
+    .c-tab:hover { color: var(--text); background: var(--hover-soft); }
+    .c-tab.active { background: var(--bg-subtle); color: var(--text); }
+    .c-filter {
+      margin-left: auto; height: 24px; width: 160px; padding: 0 8px;
+      background: var(--omnibox); border: 1px solid var(--divider); color: var(--text);
+      border-radius: var(--radius-badge); font-size: 12px; outline: none;
+    }
+    .c-filter:focus { border-color: var(--accent); }
+    .c-logs {
+      flex: 1; overflow-y: auto; font-family: var(--font-mono); font-size: 12px;
+      padding: 8px 12px; display: flex; flex-direction: column; gap: 4px;
+    }
+    .log-row { display: grid; grid-template-columns: 64px 40px 1fr; gap: 8px; min-height: 20px; align-items: start; line-height: 1.4; word-break: break-word; }
+    .log-ts { color: var(--text-soft); }
+    .log-tag { font-weight: 500; }
+    .lvl-LOG { color: var(--text-muted); } .lvl-INFO { color: var(--info); } .lvl-WARN { color: var(--warn); } .lvl-ERR { color: var(--err); } .lvl-BLK { color: var(--ok); }
+    .c-repl {
+      display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px;
+      border-top: 1px solid var(--divider); background: var(--toolbar);
+    }
+    .c-repl input { flex: 1; background: transparent; border: none; outline: none; color: var(--text); font-family: var(--font-mono); font-size: 12px; }
+
+    /* Command Palette Overlay */
+    .overlay {
+      position: fixed; inset: 0; z-index: 80; display: none;
+      align-items: flex-start; justify-content: center;
+      padding: calc(var(--tab-h) + var(--nav-h) + 24px) 16px 16px;
+      background: rgba(4, 5, 6, 0.72);
+    }
+    .overlay.open { display: flex; }
+    .modal-box {
+      width: 100%; max-width: 560px; border-radius: var(--radius-modal); overflow: hidden;
+      background: var(--bg-card); box-shadow: var(--shadow-pop);
+    }
+    .modal-input {
+      width: 100%; height: 48px; padding: 0 16px; background: var(--bg-card);
+      border: none; border-bottom: 1px solid var(--divider); color: var(--text); font-size: 14px; outline: none; user-select: text;
+    }
+    .modal-list { max-height: 320px; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+    .m-row {
+      position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      min-height: 36px; padding: 0 12px; border-radius: var(--radius-ctrl); cursor: pointer; font-size: 13px;
+      color: var(--text-muted); transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    }
+    .m-row:hover { background: var(--ember); color: var(--text); }
+    .m-row:hover::before {
+      content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--accent);
+    }
+    .m-meta { font-family: var(--font-mono); font-size: 11px; color: var(--text-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+  </style>
+</head>
+<body data-theme="dark" data-accent="coral" data-layout="horizontal" data-console-dock="bottom" data-console-open="false" data-density="comfort">
+  <div class="shell">
+    <div id="tabbar">
+      <div class="tab-list" id="hTabs"></div>
+      <button class="icon-btn tab-act" id="btnNewTabH" title="Tab baru (Ctrl+T)">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+      <div style="flex:1"></div>
+      <button class="icon-btn tab-act" id="btnSwitchLayoutH" title="Pindah ke sidebar">
+        <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+      </button>
+    </div>
+
+    <aside id="sidebar">
+      <div class="side-top">
+        <div class="side-brand">
+          <span>Tab</span>
+        </div>
+        <button class="icon-btn" id="btnSwitchLayoutV" title="Pindah ke tab atas">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg>
+        </button>
+      </div>
+      <div class="side-tabs" id="vTabs"></div>
+      <button class="side-add" id="btnNewTabV" title="Tab baru (Ctrl+T)">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        <span class="side-lbl">Tab baru</span>
+      </button>
+      <div class="side-foot">
+        <button class="icon-btn side-extra" id="btnIncognitoV" title="Incognito">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M3 12h18"/><circle cx="8.5" cy="16.5" r="2.5"/><circle cx="15.5" cy="16.5" r="2.5"/><path d="m5 12 2-6h10l2 6"/></svg>
+        </button>
+        <button class="icon-btn side-extra" onclick="openInternal('yuukaa://bookmarks')" title="Bookmarks">
+          <svg class="ico" viewBox="0 0 24 24"><path d="m12 3 2.7 5.5 6 .9-4.4 4.2 1 6L12 16.8l-5.3 2.8 1-6-4.4-4.2 6-.9z"/></svg>
+        </button>
+        <button class="icon-btn side-extra" onclick="openInternal('yuukaa://downloads')" title="Downloads">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg>
+        </button>
+        <button class="icon-btn" onclick="openInternal('yuukaa://settings')" title="Setelan">
+          <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>
+        </button>
+      </div>
+    </aside>
+
+    <div id="navbar">
+      <button class="icon-btn" id="btnBack" title="Kembali (Alt+Left)">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></svg>
+      </button>
+      <button class="icon-btn" id="btnFwd" title="Maju (Alt+Right)">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+      </button>
+      <button class="icon-btn" id="btnReload" title="Muat ulang (Ctrl+R)">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0 2 5.3M20 4v7h-7"/></svg>
+      </button>
+
+      <div class="omni-wrap">
+        <button class="omni-lead" id="btnSiteInfo" title="Info situs dan AdBlock">
+          <svg class="ico" id="secIcon" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+        </button>
+        <input id="omniInput" type="text" autocomplete="off" spellcheck="false" aria-controls="omniSuggest" placeholder="Cari atau ketik URL" />
+        <button class="shield-meta" id="btnShield" title="AdBlock dan privasi">
+          <span class="shield-dot"></span>
+          <span id="shieldNum">0</span>
+        </button>
+        <button class="omni-star" id="btnStar" title="Bookmark halaman ini">
+          <svg class="ico" id="starSvg" viewBox="0 0 24 24"><path d="m12 3 2.7 5.5 6 .9-4.4 4.2 1 6L12 16.8l-5.3 2.8 1-6-4.4-4.2 6-.9z"/></svg>
+        </button>
+      </div>
+
+      <button class="icon-btn" id="btnDownloads" title="Downloads">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg>
+        <span class="status-dot info" id="dlDot"></span>
+      </button>
+      <button class="icon-btn" id="btnConsole" title="Developer console (Ctrl+Shift+J)">
+        <svg class="ico" viewBox="0 0 24 24"><path d="m5 7 5 5-5 5M12 17h7"/></svg>
+        <span class="status-dot" id="errDot"></span>
+      </button>
+      <button class="icon-btn" id="btnMenu" title="Menu">
+        <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="18.5" r="1.2" fill="currentColor" stroke="none"/></svg>
+      </button>
+    </div>
+
+    <div id="viewportSlot"></div>
+
+    <section id="consoleDock">
+      <div class="c-head">
+        <button class="c-tab active" data-ctab="all">Console</button>
+        <button class="c-tab" data-ctab="blocked">Blocked <span class="mono" id="blkTabCnt">0</span></button>
+        <button class="c-tab" data-ctab="error">Errors <span class="mono" id="errTabCnt">0</span></button>
+        <input class="c-filter" id="consoleFilter" placeholder="Filter log" />
+        <button class="icon-btn" style="width:24px;height:24px" id="btnDockToggle" title="Pindah bawah atau kanan">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg>
+        </button>
+        <button class="icon-btn" style="width:24px;height:24px" id="btnFullDevTools" title="DevTools (F12)">
+          <svg class="ico" viewBox="0 0 24 24"><path d="m8 9-4 3 4 3m8-6 4 3-4 3m-3-9-2 12"/></svg>
+        </button>
+        <button class="icon-btn" style="width:24px;height:24px" id="btnCopyLogs" title="Salin log">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>
+        </button>
+        <button class="icon-btn" style="width:24px;height:24px" id="btnClearLogs" title="Bersihkan log">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>
+        </button>
+        <button class="icon-btn" style="width:24px;height:24px" id="btnCloseConsole" title="Tutup">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="c-logs" id="consoleLogs"></div>
+      <form class="c-repl" id="replForm">
+        <span class="mono" style="color:var(--accent);font-weight:500">&gt;</span>
+        <input id="replInput" type="text" placeholder="JavaScript di tab aktif" />
+      </form>
+    </section>
+  </div>
+
+  <div id="statusPill"></div>
+
+  <div class="overlay" id="paletteOverlay">
+    <div class="modal-box" id="paletteBox">
+      <input class="modal-input" id="paletteInput" placeholder="Cari tab, bookmark, perintah, atau URL" />
+      <div class="modal-list" id="paletteList"></div>
+    </div>
+  </div>
+
+  <div class="overlay" id="shieldOverlay">
+    <div class="modal-box" id="shieldBox" style="max-width:420px;padding:24px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
+        <span style="font-size:14px;font-weight:500">Info situs dan AdBlock</span>
+        <button class="icon-btn" style="width:28px;height:28px" onclick="closeOverlays()" title="Tutup">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding-bottom:16px;border-bottom:1px solid var(--divider)">
+        <div style="min-width:0">
+          <div style="font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" id="shieldHost">Halaman internal</div>
+          <div class="mono" style="font-size:11px;color:var(--text-soft);margin-top:4px" id="shieldDns">DNS: AdGuard</div>
+        </div>
+        <button class="btn btn-primary" id="btnToggleSiteAllow">Aktif</button>
+      </div>
+      <div style="font-family:var(--font-mono);font-size:11px;color:var(--text-soft);margin:16px 0 8px">Domain diblokir sesi ini</div>
+      <div class="modal-list" id="shieldBlocks" style="max-height:200px;background:var(--omnibox);border-radius:8px;padding:8px;border:1px solid var(--divider)"></div>
+    </div>
+  </div>
+
+  <script>
+    const CLOSE_SVG = '<svg class="ico" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+    const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const motionAnimate = window.Motion && typeof window.Motion.animate === 'function' ? window.Motion.animate : null;
+
+    function revealModal(el) {
+      if (REDUCED_MOTION || !el) return;
+      if (motionAnimate) {
+        motionAnimate(el, { opacity: [0, 1], y: [-6, 0], scale: [0.99, 1] }, { duration: 0.16, ease: [0.2, 0, 0, 1] });
+      }
+    }
+
+    let S = {
+      theme_mode: 'system', effective_theme: 'dark', accent: 'coral', layout: 'horizontal',
+      console_dock: 'bottom', console_open: false, density: 'comfort', dns_label: 'AdGuard DNS',
+      tabs: [], active_tab_id: null, current_url: '', is_bookmarked: false,
+      blocked_total: 0, recent_blocks: [], console_logs: [], console_errors: 0,
+      downloads_active: 0, bookmarks: [], history: [], site_allowlisted: false, current_host: ''
+    };
+    let consoleMode = 'all';
+    let replHistory = [];
+    let replIdx = -1;
+    let suggItems = [];
+    let suggIdx = -1;
+    let suggTimer = null;
+    let lastTypedLen = 0;
+    let omniOriginal = '';
+    let sbLeaveTimer = null;
+    const omni = document.getElementById('omniInput');
+    const sidebarEl = document.getElementById('sidebar');
+
+    const sysMq = window.matchMedia('(prefers-color-scheme: dark)');
+    function resolveEffectiveTheme() {
+      const m = S.theme_mode || S.theme || 'system';
+      if (m === 'light') return 'light';
+      if (m === 'dark') return 'dark';
+      return S.effective_theme || (sysMq.matches ? 'dark' : 'light');
+    }
+    function post(msg) { try { window.ipc?.postMessage(JSON.stringify(msg)); } catch (_) {} }
+    function esc(s) { return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+    function openInternal(url) { closeOverlays(); post({ type: 'navigate', url }); }
+
+    function faviconHtml(t, ch) {
+      if (t.favicon && t.favicon.startsWith('data:image/')) {
+        return `<img class="tab-fav" src="${esc(t.favicon)}" alt="" />`;
+      }
+      return `<span class="tab-mark">${esc(ch)}</span>`;
+    }
+
+    function reportChromeMetrics() {
+      const tabbar = document.getElementById('tabbar');
+      const navbar = document.getElementById('navbar');
+      const dock = document.getElementById('consoleDock');
+      const ow = document.querySelector('.omni-wrap');
+      const mr = document.getElementById('btnMenu').getBoundingClientRect();
+      const or = ow ? ow.getBoundingClientRect() : { left: 120, bottom: 80, width: 520 };
+
+      const headerH = (S.layout === 'vertical' ? 0 : (tabbar ? tabbar.getBoundingClientRect().height : 40))
+        + (navbar ? navbar.getBoundingClientRect().height : 48);
+      // Report exact target width so the native child WebView2 never clips the expanded sidebar.
+      const sidebarW = S.layout === 'vertical' ? (document.body.classList.contains('sb-hover') ? 240 : 56) : 0;
+      const dockRight = S.console_dock === 'right';
+      const consoleSize = S.console_open && dock
+        ? (dockRight ? dock.getBoundingClientRect().width : dock.getBoundingClientRect().height)
+        : 0;
+
+      post({
+        type: 'chrome_metrics',
+        header_h: Math.round(headerH),
+        sidebar_w: sidebarW,
+        console_dock_right: dockRight,
+        console_size: Math.round(consoleSize),
+        console_open: !!S.console_open,
+        omni_x: Math.round(or.left),
+        omni_y: Math.round(or.bottom + 2),
+        omni_w: Math.round(or.width),
+        menu_x: Math.round(mr.right),
+        menu_y: Math.round(mr.bottom + 4)
+      });
+    }
+
+    // Animate collapsed icon-rail -> expanded sidebar labels using Motion.
+    function setSidebarExpanded(expanded) {
+      if (S.layout !== 'vertical') {
+        document.body.classList.remove('sb-hover');
+        return;
+      }
+      const had = document.body.classList.contains('sb-hover');
+      if (had === expanded) return;
+      document.body.classList.toggle('sb-hover', expanded);
+      reportChromeMetrics();
+      if (expanded && !REDUCED_MOTION && motionAnimate) {
+        const nodes = sidebarEl.querySelectorAll('.s-title, .side-lbl, .side-brand');
+        if (nodes.length) {
+          motionAnimate(nodes, { opacity: [0, 1], x: [-6, 0] }, { duration: 0.16, ease: [0.2, 0, 0, 1] });
+        }
+      }
+    }
+    sidebarEl.addEventListener('mouseenter', () => {
+      clearTimeout(sbLeaveTimer);
+      setSidebarExpanded(true);
+    });
+    sidebarEl.addEventListener('mouseleave', () => {
+      clearTimeout(sbLeaveTimer);
+      sbLeaveTimer = setTimeout(() => setSidebarExpanded(false), 140);
+    });
+
+    let overlayOpen = false;
+    function openOverlay(id) {
+      post({ type: 'suggest_hide' });
+      document.querySelectorAll('.overlay').forEach(o => { if (o.id !== id) o.classList.remove('open'); });
+      const ov = document.getElementById(id);
+      ov.classList.add('open');
+      revealModal(ov.querySelector('.modal-box'));
+      if (!overlayOpen) { overlayOpen = true; post({ type: 'overlay_state', open: true }); }
+    }
+    function closeOverlays() {
+      document.querySelectorAll('.overlay').forEach(o => o.classList.remove('open'));
+      if (overlayOpen) { overlayOpen = false; post({ type: 'overlay_state', open: false }); }
+      suggIdx = -1;
+      setTimeout(reportChromeMetrics, 16);
+    }
+    document.querySelectorAll('.overlay').forEach(o => {
+      o.addEventListener('click', (e) => { if (e.target === o) closeOverlays(); });
+    });
+
+    function showPill(msg) {
+      const p = document.getElementById('statusPill');
+      p.textContent = msg;
+      p.classList.add('show');
+      if (!REDUCED_MOTION && motionAnimate) {
+        motionAnimate(p, { opacity: [0, 1], y: [-4, 0] }, { duration: 0.14, ease: [0.2, 0, 0, 1] });
+      }
+      clearTimeout(window.__pillT);
+      window.__pillT = setTimeout(() => p.classList.remove('show'), 2400);
+    }
+
+    function applyState() {
+      const b = document.body;
+      b.dataset.theme = resolveEffectiveTheme();
+      b.dataset.accent = S.accent || 'coral';
+      b.dataset.layout = S.layout || 'horizontal';
+      b.dataset.consoleDock = S.console_dock || 'bottom';
+      b.dataset.consoleOpen = S.console_open ? 'true' : 'false';
+      b.dataset.density = S.density || 'comfort';
+      if (S.layout !== 'vertical') b.classList.remove('sb-hover');
+
+      const hTabs = document.getElementById('hTabs');
+      const vTabs = document.getElementById('vTabs');
+      hTabs.innerHTML = '';
+      vTabs.innerHTML = '';
+      (S.tabs || []).forEach(t => {
+        const active = t.id === S.active_tab_id;
+        const ch = (t.incognito ? 'I' : (t.title || 'Y').trim().charAt(0).toUpperCase());
+        const title = (t.sleeping ? 'Idle · ' : '') + (t.title || 'Tab baru');
+        const fav = faviconHtml(t, ch);
+
+        const pill = document.createElement('div');
+        pill.className = 'tab-pill' + (active ? ' active' : '');
+        pill.title = title;
+        pill.innerHTML = `${fav}<span class="t-title">${esc(title)}</span><button class="t-close" title="Tutup">${CLOSE_SVG}</button>`;
+        pill.onclick = (e) => {
+          if (e.target.closest('.t-close')) { e.stopPropagation(); post({ type: 'close_tab', id: t.id }); }
+          else post({ type: 'switch_tab', id: t.id });
+        };
+        hTabs.appendChild(pill);
+
+        const st = document.createElement('div');
+        st.className = 'side-tab' + (active ? ' active' : '');
+        st.title = title;
+        st.innerHTML = `${fav}<span class="s-title">${esc(title)}</span><button class="t-close" title="Tutup">${CLOSE_SVG}</button>`;
+        st.onclick = (e) => {
+          if (e.target.closest('.t-close')) { e.stopPropagation(); post({ type: 'close_tab', id: t.id }); }
+          else post({ type: 'switch_tab', id: t.id });
+        };
+        vTabs.appendChild(st);
+      });
+
+      if (document.activeElement !== omni) {
+        omni.value = (S.current_url === 'yuukaa://home') ? '' : (S.current_url || '');
+        omniOriginal = omni.value;
+        lastTypedLen = omni.value.length;
+      }
+      document.getElementById('secIcon').style.color = (S.current_url || '').startsWith('https://') ? 'var(--ok)' : 'var(--text-soft)';
+      document.getElementById('starSvg').style.fill = S.is_bookmarked ? 'var(--accent)' : 'none';
+      document.getElementById('starSvg').style.stroke = S.is_bookmarked ? 'var(--accent)' : 'currentColor';
+      document.getElementById('shieldNum').textContent = String(S.blocked_total || 0);
+      document.getElementById('btnShield').classList.toggle('blocking', (S.blocked_total || 0) > 0);
+
+      document.getElementById('dlDot').classList.toggle('show', (S.downloads_active || 0) > 0);
+      document.getElementById('errDot').classList.toggle('show', (S.console_errors || 0) > 0);
+      document.getElementById('errTabCnt').textContent = String(S.console_errors || 0);
+      document.getElementById('blkTabCnt').textContent = String((S.recent_blocks || []).length);
+      document.getElementById('btnConsole').classList.toggle('active', !!S.console_open);
+      document.getElementById('shieldHost').textContent = S.current_host || 'Halaman internal';
+      document.getElementById('shieldDns').textContent = 'DNS: ' + (S.dns_label || 'System');
+      document.getElementById('btnToggleSiteAllow').textContent = S.site_allowlisted ? 'Diizinkan' : 'Aktif';
+
+      renderLogs();
+      renderShieldBlocks();
+      requestAnimationFrame(reportChromeMetrics);
+    }
+
+    function renderLogs() {
+      const box = document.getElementById('consoleLogs');
+      const q = (document.getElementById('consoleFilter').value || '').toLowerCase();
+      let list = S.console_logs || [];
+      if (consoleMode === 'blocked') list = list.filter(l => l.level === 'blocked');
+      if (consoleMode === 'error') list = list.filter(l => l.level === 'error');
+      if (q) list = list.filter(l => (l.message || '').toLowerCase().includes(q) || (l.source || '').toLowerCase().includes(q));
+      box.innerHTML = list.slice(-250).map(l => {
+        const tag = ({log:'LOG',info:'INFO',warn:'WARN',error:'ERR',debug:'DBG',blocked:'BLK',net:'NET'})[l.level] || 'LOG';
+        return `<div class="log-row"><span class="log-ts">${esc(l.timestamp)}</span><span class="log-tag lvl-${tag}">${tag}</span><span>${esc(l.message)}</span></div>`;
+      }).join('') || '<div style="color:var(--text-soft);padding:8px">Belum ada log</div>';
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function renderShieldBlocks() {
+      const el = document.getElementById('shieldBlocks');
+      const list = (S.recent_blocks || []).slice(-30).reverse();
+      el.innerHTML = list.length
+        ? list.map(b => `<div class="m-row" style="cursor:default"><span>${esc(b.domain)}</span><span class="m-meta">${esc(b.reason)}</span></div>`).join('')
+        : '<div style="padding:12px;color:var(--text-soft);text-align:center">Belum ada domain diblokir</div>';
+    }
+
+    let typingAllowInline = true;
+    function renderOmniSuggestions(payload) {
+      const items = Array.isArray(payload) ? payload : (payload && payload.items) || [];
+      const inlineText = payload && payload.inline ? payload.inline : null;
+      suggItems = items;
+      suggIdx = -1;
+      if (document.activeElement !== omni) { post({ type: 'suggest_hide' }); return; }
+      if (typingAllowInline && inlineText && omniOriginal.length >= 2) {
+        if (inlineText.toLowerCase().startsWith(omniOriginal.toLowerCase()) && inlineText.length > omniOriginal.length) {
+          if (omni.value.toLowerCase() === omniOriginal.toLowerCase()) {
+            const start = omniOriginal.length;
+            omni.value = omniOriginal + inlineText.slice(start);
+            omni.setSelectionRange(start, omni.value.length);
+          }
+        }
+      }
+      if (!suggItems.length) post({ type: 'suggest_hide' });
+    }
+
+    omni.addEventListener('focus', () => { omniOriginal = omni.value.trim(); lastTypedLen = omni.value.length; omni.select(); });
+    omni.addEventListener('input', (e) => {
+      const val = omni.value;
+      const isBack = (e.inputType || '').startsWith('delete') || val.length < lastTypedLen;
+      omniOriginal = val.trim();
+      lastTypedLen = val.length;
+      typingAllowInline = !isBack;
+      clearTimeout(suggTimer);
+      if (!omniOriginal) { post({ type: 'suggest_hide' }); return; }
+      reportChromeMetrics();
+      suggTimer = setTimeout(() => post({ type: 'suggest_query', query: omniOriginal, allow_inline: !isBack }), 25);
+    });
+    omni.addEventListener('blur', () => { setTimeout(() => post({ type: 'suggest_hide' }), 150); });
+    omni.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' && suggItems.length > 0) {
+        e.preventDefault();
+        suggIdx = (suggIdx + 1) % suggItems.length;
+        omni.value = suggItems[suggIdx].value;
+        post({ type: 'suggest_highlight', index: suggIdx });
+      } else if (e.key === 'ArrowUp' && suggItems.length > 0) {
+        e.preventDefault();
+        suggIdx = (suggIdx - 1 + suggItems.length) % suggItems.length;
+        omni.value = suggItems[suggIdx].value;
+        post({ type: 'suggest_highlight', index: suggIdx });
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        const chosen = (suggIdx >= 0 && suggItems[suggIdx]) ? suggItems[suggIdx].value : omni.value.trim();
+        post({ type: 'suggest_hide' });
+        omni.blur();
+        if (chosen) post({ type: 'navigate', url: chosen });
+      } else if (e.key === 'Escape') {
+        omni.value = omniOriginal;
+        post({ type: 'suggest_hide' });
+        omni.blur();
+      }
+    });
+
+    const COMMANDS = [
+      { label: 'Tab baru', meta: 'Ctrl+T', run: () => post({ type: 'new_tab', incognito: false }) },
+      { label: 'Tab Incognito', meta: 'Ctrl+Shift+N', run: () => post({ type: 'new_tab', incognito: true }) },
+      { label: 'Ganti layout tab atas / sidebar', meta: 'UI', run: () => post({ type: 'toggle_layout' }) },
+      { label: 'Ganti tema (Light / Dark / System)', meta: 'Tema', run: () => post({ type: 'toggle_theme' }) },
+      { label: 'Developer console', meta: 'Ctrl+Shift+J', run: () => post({ type: 'toggle_console' }) },
+      { label: 'Pindah console bawah / kanan', meta: 'UI', run: () => post({ type: 'toggle_console_dock' }) },
+      { label: 'Buka DevTools', meta: 'F12', run: () => post({ type: 'open_devtools' }) },
+      { label: 'Flush RAM', meta: 'Memori', run: () => { post({ type: 'flush_ram' }); showPill('Tab latar ditidurkan'); } },
+      { label: 'Bookmarks', meta: 'yuukaa://bookmarks', run: () => openInternal('yuukaa://bookmarks') },
+      { label: 'History', meta: 'yuukaa://history', run: () => openInternal('yuukaa://history') },
+      { label: 'Downloads', meta: 'yuukaa://downloads', run: () => openInternal('yuukaa://downloads') },
+      { label: 'Setelan', meta: 'yuukaa://settings', run: () => openInternal('yuukaa://settings') }
+    ];
+    function openPalette() {
+      openOverlay('paletteOverlay');
+      const inp = document.getElementById('paletteInput');
+      inp.value = '';
+      renderPalette('');
+      setTimeout(() => inp.focus(), 16);
+    }
+    function renderPalette(q) {
+      const ql = q.toLowerCase();
+      const list = document.getElementById('paletteList');
+      const rows = COMMANDS.filter(c => c.label.toLowerCase().includes(ql));
+      (S.tabs || []).filter(t => (t.title || '').toLowerCase().includes(ql)).forEach(t => rows.push({ label: 'Tab: ' + t.title, meta: 'Buka', run: () => post({ type: 'switch_tab', id: t.id }) }));
+      (S.bookmarks || []).filter(bm => (bm.title || '').toLowerCase().includes(ql) || (bm.url || '').toLowerCase().includes(ql)).slice(0, 5).forEach(bm => rows.push({ label: bm.title, meta: bm.url, run: () => post({ type: 'navigate', url: bm.url }) }));
+      list.innerHTML = '';
+      rows.slice(0, 14).forEach(r => {
+        const div = document.createElement('div');
+        div.className = 'm-row';
+        const isKbd = r.meta.includes('Ctrl') || r.meta === 'F12';
+        div.innerHTML = `<span>${esc(r.label)}</span>${isKbd ? `<span class="kbd">${esc(r.meta)}</span>` : `<span class="m-meta">${esc(r.meta)}</span>`}`;
+        div.onclick = () => { closeOverlays(); r.run(); };
+        list.appendChild(div);
+      });
+    }
+    document.getElementById('paletteInput').oninput = (e) => renderPalette(e.target.value);
+    document.getElementById('paletteInput').onkeydown = (e) => {
+      if (e.key === 'Escape') closeOverlays();
+      if (e.key === 'Enter') {
+        const first = document.querySelector('#paletteList .m-row');
+        if (first) first.click();
+        else if (e.target.value.trim()) { const v = e.target.value.trim(); closeOverlays(); post({ type: 'navigate', url: v }); }
+      }
+    };
+
+    document.getElementById('btnNewTabH').onclick = () => post({ type: 'new_tab', incognito: false });
+    document.getElementById('btnNewTabV').onclick = () => post({ type: 'new_tab', incognito: false });
+    document.getElementById('btnIncognitoV').onclick = () => post({ type: 'new_tab', incognito: true });
+    document.getElementById('btnSwitchLayoutH').onclick = () => post({ type: 'toggle_layout' });
+    document.getElementById('btnSwitchLayoutV').onclick = () => post({ type: 'toggle_layout' });
+    document.getElementById('btnBack').onclick = () => post({ type: 'nav_back' });
+    document.getElementById('btnFwd').onclick = () => post({ type: 'nav_forward' });
+    document.getElementById('btnReload').onclick = () => post({ type: 'nav_reload' });
+    document.getElementById('btnStar').onclick = () => post({ type: 'toggle_bookmark' });
+    document.getElementById('btnDownloads').onclick = () => openInternal('yuukaa://downloads');
+    document.getElementById('btnSiteInfo').onclick = () => openOverlay('shieldOverlay');
+    document.getElementById('btnShield').onclick = () => openOverlay('shieldOverlay');
+    document.getElementById('btnToggleSiteAllow').onclick = () => { if (S.current_host) post({ type: 'toggle_allowlist', domain: S.current_host }); };
+    document.getElementById('btnConsole').onclick = () => post({ type: 'toggle_console' });
+    document.getElementById('btnCloseConsole').onclick = () => post({ type: 'toggle_console' });
+    document.getElementById('btnDockToggle').onclick = () => post({ type: 'toggle_console_dock' });
+    document.getElementById('btnFullDevTools').onclick = () => post({ type: 'open_devtools' });
+    document.getElementById('btnClearLogs').onclick = () => post({ type: 'clear_console' });
+    document.getElementById('btnMenu').onclick = () => { reportChromeMetrics(); post({ type: 'open_menu' }); };
+    document.getElementById('btnCopyLogs').onclick = () => {
+      const txt = (S.console_logs || []).map(l => `${l.timestamp} ${l.level.toUpperCase()} ${l.message}`).join('\n');
+      navigator.clipboard?.writeText(txt);
+      showPill('Log console disalin');
+    };
+    document.getElementById('consoleFilter').oninput = renderLogs;
+    document.querySelectorAll('.c-tab').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('.c-tab').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        consoleMode = btn.dataset.ctab;
+        renderLogs();
+      };
+    });
+
+    document.getElementById('replForm').onsubmit = (e) => {
+      e.preventDefault();
+      const inp = document.getElementById('replInput');
+      const code = inp.value.trim();
+      if (!code) return;
+      replHistory.push(code);
+      replIdx = replHistory.length;
+      post({ type: 'eval_js', code });
+      inp.value = '';
+    };
+    document.getElementById('replInput').onkeydown = (e) => {
+      if (e.key === 'ArrowUp' && replHistory.length) { e.preventDefault(); replIdx = Math.max(0, replIdx - 1); e.target.value = replHistory[replIdx] || ''; }
+      else if (e.key === 'ArrowDown' && replHistory.length) { e.preventDefault(); replIdx = Math.min(replHistory.length, replIdx + 1); e.target.value = replHistory[replIdx] || ''; }
+    };
+
+    window.addEventListener('keydown', (e) => {
+      if (e.ctrlKey && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
+      else if (e.ctrlKey && e.key.toLowerCase() === 'l') { e.preventDefault(); omni.focus(); omni.select(); }
+      else if (e.key === 'Escape') { closeOverlays(); post({ type: 'suggest_hide' }); }
+    });
+
+    sysMq.addEventListener('change', () => { if ((S.theme_mode || 'system') === 'system') applyState(); });
+    window.addEventListener('resize', reportChromeMetrics);
+    new ResizeObserver(reportChromeMetrics).observe(document.getElementById('viewportSlot'));
+
+    window.__yuukaaShellState = (next) => { S = Object.assign(S, next); applyState(); };
+    window.__yuukaaSuggestions = renderOmniSuggestions;
+    window.__yuukaaStatusPill = showPill;
+    window.__yuukaaFocusOmni = () => { omni.focus(); omni.select(); };
+    window.__yuukaaOpenPalette = openPalette;
+    window.__yuukaaReportMetrics = reportChromeMetrics;
+    window.__yuukaaFillOmni = (val) => { omni.value = val; omniOriginal = val; lastTypedLen = val.length; };
+
+    applyState();
+    setTimeout(reportChromeMetrics, 40);
+  </script>
+</body>
+</html>

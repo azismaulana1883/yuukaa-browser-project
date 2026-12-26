@@ -1,20 +1,53 @@
-# Python Caches
+# Python legacy caches
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
+venv/
+env/
 
-# PyInstaller Output
+# Rust / Cargo build outputs
+target/
+Cargo.lock.bak
+
+# PyInstaller / Packaging outputs
 build/
 dist/
 *.spec
+installer/*.exe
+installer/*.msi
+installer/*.zip
+installer/*.wixpdb
+installer/*.wixobj
+installer/obj/
+installer/obj32/
+installer/.wix/
 
-# Inno Setup Output
-installer/
+# Android / Gradle build outputs
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/jniLibs/
+*.apk
+*.aab
+*.ap_
 
-# Virtual Environments
-venv/
-env/
+# Signing keys & secrets (NEVER commit!)
+*.pfx
+*.p12
+*.jks
+*.keystore
+*.key
+*.pem
+*.cer
+keystore.properties
+signing.properties
+.yuukaa-signing/
+
+# Runtime / local user data
+*.log
+*.tmp
 
 # IDE files
 .vscode/

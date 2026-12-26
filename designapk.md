@@ -24,3 +24,15 @@ PS C:\Users\azism>
 == Rust ==
 
 G:\rust
+
+
+== Library UI ==
+
+Anti AI Slop
+Github : heydamir/unslop
+
+UI 
+1. GSAP
+2. Motion
+3. Lenis
+

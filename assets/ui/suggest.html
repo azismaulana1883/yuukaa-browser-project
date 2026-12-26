@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>Suggestions</title>
+  <link rel="stylesheet" href="tokens.css" />
+  <style>
+    html, body { height: 100%; overflow: hidden; background: var(--bg-card); margin: 0; }
+    .popup {
+      height: 100%;
+      background: var(--bg-card);
+      border-radius: 0 0 12px 12px;
+      padding: 6px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      box-shadow: var(--shadow-pop);
+    }
+    .row {
+      position: relative;
+      display: flex; align-items: center; gap: 12px;
+      height: 40px; padding: 0 12px; border-radius: var(--radius-ctrl);
+      cursor: pointer; flex-shrink: 0;
+      transition: background-color var(--dur-fast) var(--ease);
+    }
+    .row:hover, .row.active { background: var(--ember); }
+    .row.active::before {
+      content: ""; position: absolute; left: 0; top: 8px; bottom: 8px;
+      width: 2px; border-radius: 2px; background: var(--accent);
+    }
+    .lead {
+      width: 24px; height: 24px; border-radius: var(--radius-icon); flex-shrink: 0;
+      background: var(--bg-subtle); color: var(--text-muted);
+      display: grid; place-items: center;
+    }
+    .row.active .lead { background: var(--omnibox); color: var(--accent); }
+    .text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; overflow: hidden; }
+    .primary { font-size: 13px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .match { font-weight: 500; color: var(--text); }
+    .secondary { font-size: 12px; color: var(--text-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hint { font-family: var(--font-mono); font-size: 11px; color: var(--text-soft); flex-shrink: 0; }
+    .menu-item {
+      position: relative;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      height: 36px; padding: 0 12px; border-radius: var(--radius-ctrl); cursor: pointer;
+      font-size: 13px; color: var(--text-muted);
+      transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    }
+    .menu-item:hover { background: var(--ember); color: var(--text); }
+    .menu-sep { height: 1px; background: var(--divider); margin: 4px 8px; }
+  </style>
+</head>
+<body data-theme="dark" data-accent="coral">
+  <div class="popup" id="list"></div>
+  <script>
+    let items = [];
+    let activeIdx = -1;
+    let queryText = '';
+    let mode = 'suggest';
+
+    function post(msg) { try { window.ipc?.postMessage(JSON.stringify(msg)); } catch (_) {} }
+    function esc(s) { return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+
+    function iconSvg(kind) {
+      if (kind === 'search') return '<svg class="ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>';
+      if (kind === 'history') return '<svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 2"/></svg>';
+      if (kind === 'bookmark' || kind === 'shortcut') return '<svg class="ico" viewBox="0 0 24 24"><path d="m12 3 2.7 5.5 6 .9-4.4 4.2 1 6L12 16.8l-5.3 2.8 1-6-4.4-4.2 6-.9z"/></svg>';
+      if (kind === 'page') return '<svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>';
+      return '<svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/></svg>';
+    }
+
+    function highlight(text, q) {
+      const safe = esc(text);
+      if (!q) return safe;
+      const idx = text.toLowerCase().indexOf(q.toLowerCase());
+      if (idx < 0) return safe;
+      return esc(text.slice(0, idx)) + '<span class="match">' + esc(text.slice(idx, idx + q.length)) + '</span>' + esc(text.slice(idx + q.length));
+    }
+
+    function renderSuggest() {
+      const box = document.getElementById('list');
+      box.innerHTML = '';
+      items.forEach((it, idx) => {
+        const row = document.createElement('div');
+        row.className = 'row' + (idx === activeIdx ? ' active' : '');
+        const cleanVal = String(it.value || '').replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '');
+        const isSearch = it.kind === 'search';
+        const hint = isSearch ? 'Cari' : it.kind === 'history' ? 'Riwayat' : it.kind === 'page' ? 'Lokal' : 'Buka';
+        row.innerHTML = `
+          <div class="lead">${iconSvg(it.kind)}</div>
+          <div class="text">
+            <span class="primary">${isSearch ? esc(it.title) : highlight(cleanVal, queryText)}</span>
+            ${isSearch ? '' : `<span class="secondary">${highlight(it.title, queryText)}</span>`}
+          </div>
+          <span class="hint">${hint}</span>`;
+        row.onmousedown = (e) => { e.preventDefault(); post({ type: 'suggest_pick', value: it.value }); };
+        box.appendChild(row);
+      });
+    }
+
+    function renderMenu(menuItems) {
+      const box = document.getElementById('list');
+      box.style.borderRadius = '12px';
+      box.innerHTML = '';
+      menuItems.forEach(m => {
+        if (m.sep) {
+          const d = document.createElement('div');
+          d.className = 'menu-sep';
+          box.appendChild(d);
+          return;
+        }
+        const el = document.createElement('div');
+        el.className = 'menu-item';
+        el.innerHTML = `<span>${esc(m.label)}</span>${m.kbd ? `<span class="kbd">${esc(m.kbd)}</span>` : ''}`;
+        el.onmousedown = (e) => { e.preventDefault(); post({ type: 'menu_pick', action: m.action }); };
+        box.appendChild(el);
+      });
+    }
+
+    window.__yuukaaSetSuggest = (payload) => {
+      mode = 'suggest';
+      document.getElementById('list').style.borderRadius = '0 0 12px 12px';
+      if (payload.theme) document.body.dataset.theme = payload.theme;
+      if (payload.accent) document.body.dataset.accent = payload.accent;
+      items = payload.items || [];
+      queryText = payload.query || '';
+      activeIdx = typeof payload.activeIdx === 'number' ? payload.activeIdx : -1;
+      renderSuggest();
+    };
+    window.__yuukaaSetMenu = (payload) => {
+      mode = 'menu';
+      if (payload.theme) document.body.dataset.theme = payload.theme;
+      if (payload.accent) document.body.dataset.accent = payload.accent;
+      renderMenu(payload.items || []);
+    };
+    window.__yuukaaSetActive = (idx) => {
+      if (mode !== 'suggest') return;
+      activeIdx = idx;
+      renderSuggest();
+    };
+  </script>
+</body>
+</html>

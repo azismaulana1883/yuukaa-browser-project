@@ -1,0 +1,27 @@
+[package]
+name = "yuukaa-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Yuukaa Browser Desktop (Windows, tao + wry WebView2)"
+
+[dependencies]
+yuukaa-core = { path = "../yuukaa-core" }
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+base64.workspace = true
+tao.workspace = true
+wry.workspace = true
+http.workspace = true
+uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+windows-version.workspace = true
+webview2-com.workspace = true
+
+[build-dependencies]
+winresource.workspace = true

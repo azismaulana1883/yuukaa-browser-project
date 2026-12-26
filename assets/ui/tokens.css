@@ -1,0 +1,245 @@
+/* Yuukaa Browser v1.0.5 — Raycast DESIGN2.md Tokens + Unslop Restraint (Zero CDN, Zero Blur, 0 KB WAAPI Motion) */
+:root {
+  --font-ui: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+  --font-mono: "Geist Mono", "Cascadia Code", "Consolas", ui-monospace, monospace;
+
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --dur-fast: 120ms;
+  --dur-mid: 180ms;
+
+  /* Light Paper-Key companion (preserves Light | Dark | System) */
+  --frame: #ebebee;
+  --bg: #f5f5f7;
+  --toolbar: #f5f5f7;
+  --bg-card: #ffffff;
+  --bg-subtle: #eaecef;
+  --omnibox: #ececef;
+  --omnibox-hover: #e4e4e7;
+  --omnibox-focus: #ffffff;
+  --hover: rgba(17, 18, 20, 0.08);
+  --hover-soft: rgba(17, 18, 20, 0.05);
+  --divider: rgba(17, 18, 20, 0.10);
+  --divider-strong: rgba(17, 18, 20, 0.18);
+  --tab-sep: rgba(17, 18, 20, 0.12);
+  --text: #111214;
+  --text-muted: #454647;
+  --text-soft: #6a6b6c;
+
+  /* Default Accent: Darkened Coral (WCAG AA >= 5.1:1 on #FFFFFF/#F5F5F7) */
+  --accent: #c02e2e;
+  --accent-text: #ffffff;
+  --accent-soft: rgba(192, 46, 46, 0.10);
+  --ember: #fbeaea;
+
+  /* Tactile neutral primary CTA */
+  --btn-primary-bg: #111214;
+  --btn-primary-fg: #ffffff;
+
+  /* Semantic roles */
+  --ok: #15803d;
+  --info: #0369a1;
+  --warn: #a16207;
+  --err: #c02e2e;
+  --err-soft: rgba(192, 46, 46, 0.10);
+
+  /* Radii aligned with DESIGN2.md */
+  --radius-badge: 6px;
+  --radius-ctrl: 8px;
+  --radius-card: 16px;
+  --radius-modal: 20px;
+  --radius-icon: 9999px;
+
+  /* Tactile key-shadow stack (Light Paper-Key) */
+  --key-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 0 1px rgba(17, 18, 20, 0.09), 0 1px 2px rgba(17, 18, 20, 0.05);
+  --shadow-sm: 0 1px 2px rgba(17, 18, 20, 0.06);
+  --shadow-pop: 0 12px 32px rgba(17, 18, 20, 0.14), 0 0 0 1px rgba(17, 18, 20, 0.10);
+
+  /* 8px base rhythm (4px fine steps) */
+  --pad-card: 24px;
+  --tab-h: 36px;
+  --nav-h: 48px;
+  --font-size: 13px;
+}
+
+/* Flagship Raycast Dark Ramp (DESIGN2.md) */
+[data-theme="dark"] {
+  --frame: #040506;          /* Void Black */
+  --bg: #040506;             /* Void Black */
+  --toolbar: #07080a;        /* Ink */
+  --bg-card: #07080a;        /* Ink */
+  --bg-subtle: #1b1c1e;      /* Graphite */
+  --omnibox: #111214;        /* Obsidian */
+  --omnibox-hover: #17181b;
+  --omnibox-focus: #111214;
+  --hover: rgba(255, 255, 255, 0.08);
+  --hover-soft: rgba(255, 255, 255, 0.05);
+  --divider: #2f3031;        /* Slate */
+  --divider-strong: #363739;
+  --tab-sep: rgba(255, 255, 255, 0.08);
+  --text: #ffffff;           /* Pure White */
+  --text-muted: #9c9c9d;     /* Ash */
+  --text-soft: #6a6b6c;      /* Smoke */
+
+  /* Coral Pulse punctuation */
+  --accent: #ff6363;
+  --accent-text: #111214;
+  --accent-soft: #452324;    /* Ember Hush */
+  --ember: #452324;
+
+  /* Mist filled neutral button + Iron text (exact DESIGN2.md) */
+  --btn-primary-bg: #e6e6e6;
+  --btn-primary-fg: #454647;
+
+  /* Semantic roles */
+  --ok: #59d499;             /* Success Green */
+  --info: #56c2ff;           /* Info Blue */
+  --warn: #e5a952;
+  --err: #ff6363;
+  --err-soft: #452324;
+
+  /* Signature Raycast keyboard-key inner shadow stack (restrained for all-day use) */
+  --key-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0 0 1px rgba(255, 255, 255, 0.10), inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+  --shadow-sm: none;
+  --shadow-pop: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 0 1px rgba(255, 255, 255, 0.12), 0 16px 40px rgba(0, 0, 0, 0.65);
+}
+
+/* Optional accents (WCAG AA >= 4.5:1 on both Void Black and Paper-Key) */
+[data-accent="coral"][data-theme="light"]    { --accent: #c02e2e; --accent-text: #ffffff; --accent-soft: rgba(192, 46, 46, 0.10); --ember: #fbeaea; }
+[data-accent="coral"][data-theme="dark"]     { --accent: #ff6363; --accent-text: #111214; --accent-soft: #452324; --ember: #452324; }
+
+[data-accent="sage"][data-theme="light"]     { --accent: #0f766e; --accent-text: #ffffff; --accent-soft: rgba(15, 118, 110, 0.10); --ember: rgba(15, 118, 110, 0.10); }
+[data-accent="sage"][data-theme="dark"]      { --accent: #5ebab0; --accent-text: #040506; --accent-soft: rgba(94, 186, 176, 0.16); --ember: rgba(94, 186, 176, 0.16); }
+
+[data-accent="blue"][data-theme="light"]     { --accent: #1d4ed8; --accent-text: #ffffff; --accent-soft: rgba(29, 78, 216, 0.10); --ember: rgba(29, 78, 216, 0.10); }
+[data-accent="blue"][data-theme="dark"]      { --accent: #7aa2f7; --accent-text: #040506; --accent-soft: rgba(122, 162, 247, 0.16); --ember: rgba(122, 162, 247, 0.16); }
+
+[data-accent="graphite"][data-theme="light"] { --accent: #27272a; --accent-text: #ffffff; --accent-soft: rgba(39, 39, 42, 0.08); --ember: rgba(39, 39, 42, 0.08); }
+[data-accent="graphite"][data-theme="dark"]  { --accent: #e6e6e6; --accent-text: #111214; --accent-soft: rgba(230, 230, 230, 0.12); --ember: rgba(230, 230, 230, 0.12); }
+
+[data-accent="amber"][data-theme="light"]    { --accent: #a14b0b; --accent-text: #ffffff; --accent-soft: rgba(161, 75, 11, 0.10); --ember: rgba(161, 75, 11, 0.10); }
+[data-accent="amber"][data-theme="dark"]     { --accent: #e5a952; --accent-text: #111214; --accent-soft: rgba(229, 169, 82, 0.16); --ember: rgba(229, 169, 82, 0.16); }
+
+[data-density="compact"]  { --pad-card: 16px; --tab-h: 32px; --nav-h: 44px; --font-size: 12px; }
+[data-density="comfort"]  { --pad-card: 24px; --tab-h: 36px; --nav-h: 48px; --font-size: 13px; }
+[data-density="spacious"] { --pad-card: 28px; --tab-h: 40px; --nav-h: 52px; --font-size: 14px; }
+
+[data-incognito="true"][data-theme="dark"]  { --frame: #020203; --toolbar: #050608; --bg: #040506; }
+[data-incognito="true"][data-theme="light"] { --frame: #e2e2e6; --toolbar: #ececf0; --bg: #f1f1f4; }
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  height: 100%;
+  font-family: var(--font-ui);
+  font-size: var(--font-size);
+  font-weight: 400;
+  font-feature-settings: "calt", "kern", "liga", "ss03";
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+.tabular { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.surface { background: var(--bg-card); box-shadow: var(--key-shadow); border: none; }
+
+/* Single monoline icon spec: 16px, stroke 1.5 */
+.ico {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Signature Raycast keycap / badge */
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-badge);
+  border: 1px solid var(--divider);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Flat Coral diamond brand mark (no glow, no gradient) */
+.brand-diamond {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  fill: var(--accent);
+}
+
+/* Unified tactile buttons (DESIGN2.md: 8px radius, neutral Mist primary fill) */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 32px; padding: 0 12px; border-radius: var(--radius-ctrl);
+  border: 1px solid var(--divider); background: var(--omnibox); color: var(--text);
+  font-family: inherit; font-size: 13px; font-weight: 500; cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+}
+.btn:hover { background: var(--hover-soft); border-color: var(--divider-strong); }
+.btn:active { transform: scale(0.98); }
+.btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn-primary {
+  background: var(--btn-primary-bg); border-color: var(--btn-primary-bg); color: var(--btn-primary-fg);
+}
+.btn-primary:hover { opacity: 0.90; background: var(--btn-primary-bg); }
+.btn-danger { color: var(--err); border-color: var(--divider); background: transparent; }
+.btn-danger:hover { background: var(--err-soft); border-color: var(--err); }
+
+/* Segmented control (nested radius: 8px outer - 2px pad = 6px inner) */
+.seg {
+  display: inline-flex; background: var(--omnibox); padding: 2px; gap: 2px;
+  border-radius: var(--radius-ctrl); border: 1px solid var(--divider);
+}
+.seg button {
+  height: 28px; padding: 0 12px; border: none; background: transparent; color: var(--text-soft);
+  border-radius: 6px; cursor: pointer; font-family: inherit; font-weight: 500; font-size: 12px;
+  transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.seg button:hover { color: var(--text); }
+.seg button.active {
+  background: var(--bg-subtle); color: var(--text);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Switch */
+.switch { position: relative; display: inline-block; width: 36px; height: 20px; flex-shrink: 0; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.switch-track {
+  position: absolute; inset: 0; background: var(--divider-strong); border-radius: 9999px;
+  cursor: pointer; transition: background-color var(--dur-fast) var(--ease);
+}
+.switch-track::before {
+  content: ""; position: absolute; width: 16px; height: 16px; left: 2px; top: 2px;
+  border-radius: 9999px; background: #ffffff;
+  transition: transform var(--dur-fast) var(--ease);
+}
+.switch input:checked + .switch-track { background: var(--accent); }
+.switch input:checked + .switch-track::before { transform: translateX(16px); }
+.switch input:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Footer metadata strip separated by pipes */
+.meta-strip {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px;
+  font-family: var(--font-mono); font-size: 12px; color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+}
+.meta-strip .sep { color: var(--divider-strong); }
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--divider); border-radius: 4px; }

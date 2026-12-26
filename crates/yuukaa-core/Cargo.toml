@@ -1,0 +1,19 @@
+[package]
+name = "yuukaa-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Zero-tracker core library for Yuukaa Browser (Desktop & Android)"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+url.workspace = true
+sha2.workspace = true
+getrandom.workspace = true
+ureq.workspace = true
+dirs.workspace = true
+uuid.workspace = true
+percent-encoding.workspace = true
