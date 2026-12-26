@@ -463,8 +463,8 @@ class YuukaaBrowser(QMainWindow):
     def start_download(self, url, tab):
         cookies = []
         try:
-            if tab and hasattr(tab, 'webview') and hasattr(tab.webview, '_webview'):
-                cookies = tab.webview._webview.cookies_for_url(url)
+            if tab and hasattr(tab, 'webview') and hasattr(tab.webview, 'cookies_for_url'):
+                cookies = tab.webview.cookies_for_url(url)
         except Exception as e:
             print(f"Failed to get cookies: {e}")
             

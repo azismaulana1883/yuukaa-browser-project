@@ -356,8 +356,18 @@ class BrowserTab(QWidget):
                                 QTimer.singleShot(0, lambda: self.main_window.handle_action(url))
                             return False
                         
-                        lower_url = url.lower().split('?')[0]
-                        if any(lower_url.endswith(ext) for ext in DOWNLOAD_EXTENSIONS):
+                        lower_url = url.lower()
+                        url_path = lower_url.split('?')[0]
+                        
+                        is_download = any(url_path.endswith(ext) for ext in DOWNLOAD_EXTENSIONS)
+                        
+                        # Google Drive specific download detection
+                        if not is_download:
+                            if "drive.google.com" in lower_url or "drive.usercontent.google.com" in lower_url:
+                                if "confirm=" in lower_url:
+                                    is_download = True
+                                    
+                        if is_download:
                             if self.main_window:
                                 QTimer.singleShot(0, lambda: self.main_window.start_download(url, self))
                                 if not self._current_url or self._current_url == "about:blank":

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<title>Drag & Drop Debug Test</title>
+<style>
+  body { font-family: sans-serif; background: #111; color: #eee; display: flex; flex-direction: column; align-items: center; padding: 40px; }
+  h1 { color: #a78bfa; }
+  #drop-zone {
+    width: 500px; height: 250px;
+    border: 3px dashed #a78bfa;
+    border-radius: 16px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 20px; color: #a78bfa;
+    transition: all 0.2s;
+    margin: 20px 0;
+  }
+  #drop-zone.over {
+    background: rgba(124,77,255,0.2);
+    border-color: #7c4dff;
+    color: white;
+  }
+  #log {
+    width: 500px; min-height: 150px;
+    background: #1a1a2e; border-radius: 8px;
+    padding: 12px; font-family: monospace; font-size: 13px;
+    color: #0f0; overflow-y: auto;
+  }
+  .ok { color: #4ade80; }
+  .warn { color: #facc15; }
+</style>
+</head>
+<body>
+<h1>🔬 Drag & Drop Test</h1>
+<p>Drag file dari File Explorer ke kotak di bawah ini:</p>
+
+<div id="drop-zone">📂 Drop file di sini</div>
+
+<div id="log"><span class="warn">[WAITING]</span> Belum ada event drag...</div>
+
+<script>
+const zone = document.getElementById('drop-zone');
+const log = document.getElementById('log');
+
+function addLog(msg, cls = '') {
+  const t = new Date().toLocaleTimeString('id', {hour12: false});
+  log.innerHTML += `<br>[${t}] <span class="${cls}">${msg}</span>`;
+  log.scrollTop = log.scrollHeight;
+}
+
+// Global events (seluruh dokumen)
+document.addEventListener('dragenter', e => addLog('📥 document.dragenter fired', 'ok'));
+document.addEventListener('dragover', e => { e.preventDefault(); addLog('🔄 document.dragover fired', 'ok'); });
+document.addEventListener('drop', e => {
+  e.preventDefault();
+  addLog(`✅ document.DROP fired! Files: ${e.dataTransfer.files.length}`, 'ok');
+  for (let f of e.dataTransfer.files) {
+    addLog(`   → ${f.name} (${f.type}, ${f.size} bytes)`, 'ok');
+  }
+});
+
+// Drop zone spesifik
+zone.addEventListener('dragenter', e => {
+  e.preventDefault();
+  zone.classList.add('over');
+  zone.textContent = '🎯 Lepaskan!';
+  addLog('🟢 dropzone.dragenter', 'ok');
+});
+zone.addEventListener('dragover', e => {
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'copy';
+});
+zone.addEventListener('dragleave', () => {
+  zone.classList.remove('over');
+  zone.textContent = '📂 Drop file di sini';
+  addLog('🔴 dropzone.dragleave', 'warn');
+});
+zone.addEventListener('drop', e => {
+  e.preventDefault();
+  zone.classList.remove('over');
+  const files = e.dataTransfer.files;
+  addLog(`✅ DROP BERHASIL! ${files.length} file`, 'ok');
+  for (let f of files) addLog(`   ${f.name} (${f.size} bytes)`, 'ok');
+  zone.textContent = `✅ ${files.length} file diterima!`;
+});
+</script>
+</body>
+</html>

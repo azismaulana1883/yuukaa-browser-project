@@ -50,13 +50,46 @@ class DownloadWorker(QThread):
             req = urllib.request.Request(self.url, headers={"User-Agent": "YuukaaBrowser/14.0"})
             cookie_str = ""
             if self.cookies:
-                cookie_str = "; ".join([f"{c.name}={c.value}" for c in self.cookies])
-                req.add_header("Cookie", cookie_str)
+                parts = []
+                for c in self.cookies:
+                    name = ""
+                    value = ""
+                    if isinstance(c, dict):
+                        name = c.get("name", "")
+                        value = c.get("value", "")
+                    else:
+                        if hasattr(c, "name"):
+                            name = c.name() if callable(c.name) else c.name
+                        if hasattr(c, "value"):
+                            value = c.value() if callable(c.value) else c.value
+                            
+                        if hasattr(name, "data"):
+                            name = name.data().decode("utf-8")
+                        elif isinstance(name, bytes):
+                            name = name.decode("utf-8")
+                            
+                        if hasattr(value, "data"):
+                            value = value.data().decode("utf-8")
+                        elif isinstance(value, bytes):
+                            value = value.decode("utf-8")
+                    if name and value:
+                        parts.append(f"{name}={value}")
+                
+                cookie_str = "; ".join(parts)
+                if cookie_str:
+                    req.add_header("Cookie", cookie_str)
             
             # Initial request to get headers
             total_size = 0
             filename = "downloaded_file"
             with urllib.request.urlopen(req, timeout=15) as res:
+                content_type = res.headers.get("Content-Type", "")
+                
+                # Prevent downloading HTML error pages for Google Drive
+                if "text/html" in content_type.lower() and "drive.usercontent.google.com" in self.url:
+                    self.error.emit("Download Gagal: Sesi Google Drive tidak valid.")
+                    return
+
                 cd = res.headers.get("Content-Disposition", "")
                 if "filename=" in cd:
                     parts = cd.split("filename=")
