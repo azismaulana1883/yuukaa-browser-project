@@ -130,19 +130,92 @@ pub fn set_shell_bounds_physical(shell_wv: &wry::WebView, width_px: u32, height_
 
 /// Configures a popup HWND so it can NEVER activate or steal keyboard focus from `#omniInput`.
 #[cfg(windows)]
+const POPUP_PREV_PROC_PROP: windows::core::PCWSTR = windows::core::w!("yuukaa_popup_prev_proc");
+
+#[cfg(windows)]
+unsafe extern "system" fn popup_wndproc(
+    hwnd: windows::Win32::Foundation::HWND,
+    msg: u32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::Foundation::{HANDLE, LRESULT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallWindowProcW, DefWindowProcW, GetPropW, RemovePropW, WM_NCCALCSIZE, WM_NCDESTROY,
+        WNDPROC,
+    };
+
+    // Returning 0 for WM_NCCALCSIZE bypasses tao's default 8px border inset on frameless popups.
+    if msg == WM_NCCALCSIZE && wparam.0 != 0 {
+        return LRESULT(0);
+    }
+
+    let prev_handle = unsafe { GetPropW(hwnd, POPUP_PREV_PROC_PROP) };
+    if msg == WM_NCDESTROY && !prev_handle.0.is_null() {
+        let _ = unsafe { RemovePropW(hwnd, POPUP_PREV_PROC_PROP) };
+    }
+    if !prev_handle.0.is_null() {
+        let prev_fn: WNDPROC = unsafe { std::mem::transmute(prev_handle.0) };
+        unsafe { CallWindowProcW(prev_fn, hwnd, msg, wparam, lparam) }
+    } else {
+        let _: HANDLE = prev_handle;
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+}
+
+#[cfg(windows)]
 pub fn apply_no_activate_popup_style(win: &tao::window::Window) {
     use std::ffi::c_void;
     use tao::platform::windows::WindowExtWindows;
-    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Foundation::{HANDLE, HWND};
+    use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DwmSetWindowAttribute};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+        GWL_EXSTYLE, GWL_STYLE, GWLP_WNDPROC, GetPropW, GetWindowLongPtrW, SWP_FRAMECHANGED,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetPropW, SetWindowLongPtrW,
+        SetWindowPos, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+        WS_EX_TOOLWINDOW, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
     };
 
     let hwnd = HWND(win.hwnd() as *mut c_void);
     unsafe {
+        if GetPropW(hwnd, POPUP_PREV_PROC_PROP).0.is_null() {
+            let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, popup_wndproc as *const () as isize);
+            if prev != 0 {
+                let _ = SetPropW(hwnd, POPUP_PREV_PROC_PROP, Some(HANDLE(prev as *mut c_void)));
+            }
+        }
+
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let clear = (WS_THICKFRAME.0
+            | WS_CAPTION.0
+            | WS_BORDER.0
+            | WS_DLGFRAME.0
+            | WS_SYSMENU.0
+            | WS_MINIMIZEBOX.0
+            | WS_MAXIMIZEBOX.0) as isize;
+        let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, (style & !clear) | (WS_POPUP.0 as isize));
+
         let old = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         let extra = (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize;
-        let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, old | extra);
+        let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (old & !(WS_EX_APPWINDOW.0 as isize)) | extra);
+
+        // Flush cached non-client frame metrics so Windows drops the 8px resize border immediately.
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        let no_border: u32 = 0xFFFFFFFE;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            &no_border as *const u32 as *const c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
     }
 }
 
@@ -182,6 +255,144 @@ pub fn hide_popup(win: &tao::window::Window) {
     let hwnd = HWND(win.hwnd() as *mut c_void);
     unsafe {
         let _ = ShowWindow(hwnd, SW_HIDE);
+    }
+}
+
+#[cfg(windows)]
+pub fn is_cursor_in_window(win: &tao::window::Window) -> bool {
+    use std::ffi::c_void;
+    use tao::platform::windows::WindowExtWindows;
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect, IsWindowVisible};
+
+    let hwnd = HWND(win.hwnd() as *mut c_void);
+    unsafe {
+        if !IsWindowVisible(hwnd).as_bool() {
+            return false;
+        }
+        let mut pt = POINT::default();
+        let mut rc = RECT::default();
+        if GetCursorPos(&mut pt).is_ok() && GetWindowRect(hwnd, &mut rc).is_ok() {
+            return pt.x >= rc.left && pt.x < rc.right && pt.y >= rc.top && pt.y < rc.bottom;
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+pub fn attach_navigation_sync(
+    webview: &wry::WebView,
+    tab_id: u64,
+    proxy: tao::event_loop::EventLoopProxy<crate::UserEvent>,
+) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_PROCESS_FAILED_KIND;
+    use webview2_com::{
+        HistoryChangedEventHandler, ProcessFailedEventHandler, SourceChangedEventHandler,
+        take_pwstr,
+    };
+    use windows::core::PWSTR;
+    use wry::WebViewExtWindows;
+
+    let core = webview.webview();
+    unsafe {
+        // SourceChanged + HistoryChanged catch SPA pushState/replaceState/popstate and HTTP redirects
+        // that wry's NavigationStarting callback never sees.
+        let mut src_token = 0i64;
+        let p_src = proxy.clone();
+        let _ = core.add_SourceChanged(
+            &SourceChangedEventHandler::create(Box::new(move |sender, _| {
+                let Some(s) = sender else {
+                    return Ok(());
+                };
+                let mut uri_ptr = PWSTR::null();
+                if s.Source(&mut uri_ptr).is_ok() && !uri_ptr.is_null() {
+                    let uri = take_pwstr(uri_ptr);
+                    if !uri.is_empty() && uri != "about:blank" {
+                        let _ = p_src.send_event(crate::UserEvent::TabUrlChanged { tab_id, url: uri });
+                    }
+                }
+                Ok(())
+            })),
+            &mut src_token,
+        );
+
+        let mut hist_token = 0i64;
+        let p_hist = proxy.clone();
+        let _ = core.add_HistoryChanged(
+            &HistoryChangedEventHandler::create(Box::new(move |sender, _| {
+                let Some(s) = sender else {
+                    return Ok(());
+                };
+                let mut uri_ptr = PWSTR::null();
+                if s.Source(&mut uri_ptr).is_ok() && !uri_ptr.is_null() {
+                    let uri = take_pwstr(uri_ptr);
+                    if !uri.is_empty() && uri != "about:blank" {
+                        let _ = p_hist.send_event(crate::UserEvent::TabUrlChanged { tab_id, url: uri });
+                    }
+                }
+                Ok(())
+            })),
+            &mut hist_token,
+        );
+
+        let mut fail_token = 0i64;
+        let _ = core.add_ProcessFailed(
+            &ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                if let Some(args) = args {
+                    let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND(0);
+                    if args.ProcessFailedKind(&mut kind).is_ok() {
+                        let _ = proxy.send_event(crate::UserEvent::TabProcessFailed {
+                            tab_id,
+                            kind: kind.0,
+                        });
+                    }
+                }
+                Ok(())
+            })),
+            &mut fail_token,
+        );
+    }
+}
+
+/// Ensures sibling child WebView2 container HWNDs use `WS_CLIPSIBLINGS` and keeps the
+/// active tab above the full-window shell WebView so repainting chrome never occludes video/scroll.
+#[cfg(windows)]
+pub fn configure_child_webview_window(webview: &wry::WebView, bring_to_top: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetWindowLongPtrW, HWND_TOP, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SetWindowLongPtrW, SetWindowPos, WS_CLIPSIBLINGS,
+    };
+    use wry::WebViewExtWindows;
+
+    let mut hwnd = HWND::default();
+    unsafe {
+        if webview.controller().ParentWindow(&mut hwnd).is_ok() && !hwnd.0.is_null() {
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let clip = WS_CLIPSIBLINGS.0 as isize;
+            if (style & clip) == 0 {
+                let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, style | clip);
+            }
+            if bring_to_top {
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOP),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+pub fn notify_position_changed(webview: &wry::WebView) {
+    use wry::WebViewExtWindows;
+    unsafe {
+        let _ = webview.controller().NotifyParentWindowPositionChanged();
     }
 }
 
@@ -254,6 +465,37 @@ pub fn attach_favicon_handler(
     }
 }
 
+#[cfg(windows)]
+pub fn open_find_in_page(webview: &wry::WebView) {
+    use webview2_com::FindStartCompletedHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Environment15, ICoreWebView2_28,
+    };
+    use windows::core::{HSTRING, Interface};
+    use wry::WebViewExtWindows;
+
+    focus_webview(webview);
+    let Ok(wv28) = webview.webview().cast::<ICoreWebView2_28>() else {
+        return;
+    };
+    let Ok(env15) = webview.environment().cast::<ICoreWebView2Environment15>() else {
+        return;
+    };
+    unsafe {
+        let Ok(find) = wv28.Find() else {
+            return;
+        };
+        let Ok(opts) = env15.CreateFindOptions() else {
+            return;
+        };
+        let _ = opts.SetFindTerm(&HSTRING::from(""));
+        let _ = opts.SetShouldHighlightAllMatches(true);
+        let _ = opts.SetSuppressDefaultFindDialog(false);
+        let handler = FindStartCompletedHandler::create(Box::new(|_| Ok(())));
+        let _ = find.Start(&opts, &handler);
+    }
+}
+
 #[cfg(not(windows))]
 pub fn attach_accelerators(_w: &wry::WebView, _p: tao::event_loop::EventLoopProxy<crate::UserEvent>) {}
 #[cfg(not(windows))]
@@ -271,8 +513,24 @@ pub fn show_popup_no_activate(_win: &tao::window::Window, _x: i32, _y: i32, _w: 
 #[cfg(not(windows))]
 pub fn hide_popup(_win: &tao::window::Window) {}
 #[cfg(not(windows))]
+pub fn is_cursor_in_window(_win: &tao::window::Window) -> bool {
+    false
+}
+#[cfg(not(windows))]
 pub fn attach_favicon_handler(
     _w: &wry::WebView,
     _id: u64,
     _p: tao::event_loop::EventLoopProxy<crate::UserEvent>,
 ) {}
+#[cfg(not(windows))]
+pub fn attach_navigation_sync(
+    _w: &wry::WebView,
+    _id: u64,
+    _p: tao::event_loop::EventLoopProxy<crate::UserEvent>,
+) {}
+#[cfg(not(windows))]
+pub fn configure_child_webview_window(_w: &wry::WebView, _bring_to_top: bool) {}
+#[cfg(not(windows))]
+pub fn notify_position_changed(_w: &wry::WebView) {}
+#[cfg(not(windows))]
+pub fn open_find_in_page(_w: &wry::WebView) {}

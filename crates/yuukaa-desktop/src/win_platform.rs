@@ -34,10 +34,20 @@ pub fn apply_window_chrome(hwnd: isize, dark: bool) {
     use windows::Win32::Graphics::Dwm::{
         DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
     };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_CLIPCHILDREN,
+    };
 
     let hwnd = HWND(hwnd as *mut c_void);
     let dark_val: i32 = i32::from(dark);
     unsafe {
+        // Parent window hosts sibling WebView2 child HWNDs and needs WS_CLIPCHILDREN so
+        // parent/shell redraws do not interfere with active DirectComposition child surfaces.
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let clip = WS_CLIPCHILDREN.0 as isize;
+        if (style & clip) == 0 {
+            let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, style | clip);
+        }
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_USE_IMMERSIVE_DARK_MODE,

@@ -89,8 +89,13 @@ object YuukaaCore {
         val enc = java.net.URLEncoder.encode(t, "UTF-8")
         return when (engineId) {
             "google" -> "https://www.google.com/search?q=$enc"
+            "duckduckgo" -> "https://duckduckgo.com/?q=$enc"
+            "bing" -> "https://www.bing.com/search?q=$enc"
             "brave" -> "https://search.brave.com/search?q=$enc"
-            else -> "https://duckduckgo.com/?q=$enc"
+            "startpage" -> "https://www.startpage.com/sp/search?query=$enc"
+            "yahoo" -> "https://search.yahoo.com/search?p=$enc"
+            "ecosia" -> "https://www.ecosia.org/search?q=$enc"
+            else -> "https://www.google.co.id/search?q=$enc"
         }
     }
 }

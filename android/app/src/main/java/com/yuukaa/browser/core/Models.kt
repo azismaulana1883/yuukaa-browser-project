@@ -79,7 +79,7 @@ data class BrowserSettings(
     val stripTrackingParams: Boolean = true,
     val httpsOnly: Boolean = true,
     val forceDarkWeb: Boolean = false,
-    val searchEngine: String = "duckduckgo",
+    val searchEngine: String = "google_co_id",
     val dohProvider: String = "adguard",
     val customDohUrl: String = "",
 )

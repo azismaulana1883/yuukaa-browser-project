@@ -151,3 +151,99 @@ pub const CONSOLE_BRIDGE_JS: &str = r#"(function(){
     }
   };
 })();"#;
+
+/// Fallback when WebView2's Chromium MouseWheelPhaseHandler latches onto a torn-down loading
+/// skeleton node and drops compositor wheel deltas while still bubbling untanceled `wheel` events.
+pub const SCROLL_STALL_GUARD_JS: &str = r#"(function(){
+  try {
+    if (location.protocol === 'yuukaa:' || (location.hostname || '').startsWith('yuukaa.')) return;
+  } catch (_) {}
+  if (window.__yuukaaScrollGuardInstalled) return;
+  window.__yuukaaScrollGuardInstalled = true;
+
+  let pending = null;
+
+  function rootEl() {
+    return document.scrollingElement || document.documentElement || document.body;
+  }
+
+  function getTop(el, root) {
+    return el === root ? (window.scrollY || root.scrollTop || 0) : el.scrollTop;
+  }
+
+  function canScrollY(el, dy, root) {
+    if (!el || el.scrollHeight <= el.clientHeight + 1) return false;
+    const ov = getComputedStyle(el).overflowY;
+    if (el === root) {
+      if (ov === 'hidden' || ov === 'clip') return false;
+    } else if (ov !== 'auto' && ov !== 'scroll' && ov !== 'overlay') {
+      return false;
+    }
+    const top = getTop(el, root);
+    return dy > 0 ? (top + el.clientHeight < el.scrollHeight - 1) : (top > 0.5);
+  }
+
+  function findScrollTarget(ev, dy) {
+    const root = rootEl();
+    if (!root) return null;
+    const path = typeof ev.composedPath === 'function' ? ev.composedPath() : [];
+    for (let i = 0; i < path.length; i++) {
+      const node = path[i];
+      if (!(node instanceof Element)) continue;
+      if (node === document.body && node.scrollHeight <= node.clientHeight + 1) continue;
+      if (canScrollY(node, dy, root)) return { el: node, root };
+    }
+    return canScrollY(root, dy, root) ? { el: root, root } : null;
+  }
+
+  window.addEventListener('wheel', function(ev) {
+    if (!ev.isTrusted || ev.defaultPrevented || ev.ctrlKey || ev.metaKey) return;
+    const mul = ev.deltaMode === 1 ? 40 : (ev.deltaMode === 2 ? window.innerHeight : 1);
+    const dy = ev.deltaY * mul;
+    if (!Number.isFinite(dy) || Math.abs(dy) < 2) return;
+
+    const hit = findScrollTarget(ev, dy);
+    if (!hit) return;
+    const { el, root } = hit;
+    const curTop = getTop(el, root);
+
+    if (pending && pending.el === el && (pending.accDy > 0) === (dy > 0)) {
+      // If Chromium already moved scrollTop natively, reset baseline and do nothing extra.
+      if (Math.abs(curTop - pending.baseTop) >= 1) {
+        pending.baseTop = curTop;
+        pending.accDy = dy;
+      } else {
+        pending.accDy = Math.max(-900, Math.min(900, pending.accDy + dy));
+      }
+      return;
+    }
+
+    if (pending) clearTimeout(pending.timer);
+    const state = { el, root, baseTop: curTop, accDy: dy, timer: 0 };
+    pending = state;
+    state.timer = setTimeout(function() {
+      if (pending !== state) return;
+      pending = null;
+      const nowTop = getTop(state.el, state.root);
+      if (Math.abs(nowTop - state.baseTop) < 1 && Math.abs(state.accDy) >= 2) {
+        if (state.el === state.root) {
+          window.scrollBy({ left: 0, top: state.accDy, behavior: 'instant' });
+        } else {
+          state.el.scrollBy({ left: 0, top: state.accDy, behavior: 'instant' });
+        }
+      }
+    }, 96);
+  }, { passive: true });
+})();"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scroll_guard_skips_internal_pages_and_respects_prevent_default() {
+        assert!(SCROLL_STALL_GUARD_JS.contains("yuukaa:"));
+        assert!(SCROLL_STALL_GUARD_JS.contains("defaultPrevented"));
+        assert!(SCROLL_STALL_GUARD_JS.contains("passive: true"));
+    }
+}

@@ -28,7 +28,7 @@ try {
 $apkSrc = Join-Path $root 'android\app\build\outputs\apk\release\app-release.apk'
 $distDir = Join-Path $root 'dist'
 New-Item -ItemType Directory -Path $distDir -Force | Out-Null
-$apkDst = Join-Path $distDir 'YuukaaBrowser-1.0.8-release.apk'
+$apkDst = Join-Path $distDir 'YuukaaBrowser-1.0.9-release.apk'
 Copy-Item $apkSrc $apkDst -Force
 
 Write-Host "=== [3/3] Verifying APK signature ===" -ForegroundColor Cyan

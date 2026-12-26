@@ -388,6 +388,7 @@ mod tests {
         // Virtual key mapping for WebView2 AcceleratorKeyPressed
         assert_eq!(parse_vk_shortcut(true, false, false, 0x54), Some(ShortcutAction::NewTab));
         assert_eq!(parse_vk_shortcut(true, false, false, 0x57), Some(ShortcutAction::CloseTab));
+        assert_eq!(parse_vk_shortcut(true, false, false, 0x46), Some(ShortcutAction::FindInPage));
         assert_eq!(parse_vk_shortcut(true, false, false, 0x31), Some(ShortcutAction::SwitchTab(0)));
         assert_eq!(parse_vk_shortcut(true, false, false, 0x39), Some(ShortcutAction::SwitchTab(8)));
         assert_eq!(parse_vk_shortcut(true, true, false, 0x4A), Some(ShortcutAction::ToggleConsole));

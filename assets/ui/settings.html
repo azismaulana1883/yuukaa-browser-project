@@ -261,11 +261,14 @@
           <div class="row">
             <div class="row-info"><div class="row-title">Mesin pencari</div><div class="row-desc">Dipakai untuk kata kunci dari address bar</div></div>
             <select id="engineSelect">
+              <option value="google_co_id">Google Indonesia (google.co.id)</option>
+              <option value="google">Google (google.com)</option>
               <option value="duckduckgo">DuckDuckGo</option>
+              <option value="bing">Bing</option>
               <option value="brave">Brave Search</option>
               <option value="startpage">Startpage</option>
-              <option value="google">Google</option>
-              <option value="bing">Bing</option>
+              <option value="yahoo">Yahoo</option>
+              <option value="ecosia">Ecosia</option>
             </select>
           </div>
           <div class="row">
@@ -325,7 +328,7 @@
         <h1>Tentang</h1>
         <div class="card surface" style="padding:32px 24px;display:flex;flex-direction:column;align-items:flex-start;gap:16px">
           <svg class="brand-diamond" style="width:24px;height:24px" viewBox="0 0 16 16"><polygon points="8,1 15,8 8,15 1,8"/></svg>
-          <h2 style="font-size:18px;font-weight:500" id="aboutTitle">Yuukaa Browser v1.0.8</h2>
+          <h2 style="font-size:18px;font-weight:500" id="aboutTitle">Yuukaa Browser v1.0.9</h2>
           <p style="color:var(--text-muted);max-width:480px;line-height:1.5">
             Browser desktop dan Android berbasis Rust dengan AdBlock jaringan, DoH lokal, dan console bawaan tanpa pelacak.
           </p>
@@ -359,9 +362,9 @@
       privacy_preset: 'standard', strip_tracking_params: true, https_only: true,
       anti_fingerprint: true, send_gpc_dnt: true, save_history: true,
       dns_provider: 'adguard', custom_dns_url: '', adblock_enabled: true,
-      cosmetic_filter: true, adblock_allowlist: [], search_engine: 'duckduckgo',
+      cosmetic_filter: true, adblock_allowlist: [], search_engine: 'google_co_id',
       online_suggest_opt_in: false, download_path: 'Downloads', sleep_timeout_secs: 300,
-      hardware_accel: true, rule_count: 0, version: '1.0.8', visual_tier: 'WebView2'
+      hardware_accel: true, rule_count: 0, version: '1.0.9', visual_tier: 'WebView2'
     };
 
     const sysMq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -484,7 +487,7 @@
       post({ type: 'import_sync', passphrase: p });
     };
     document.getElementById('btnGenQr').onclick = () => post({ type: 'gen_qr', text: document.getElementById('qrText').value });
-    document.getElementById('btnCheckUpdate').onclick = () => toast('Versi saat ini v' + (cfg.version || '1.0.8'));
+    document.getElementById('btnCheckUpdate').onclick = () => toast('Versi saat ini v' + (cfg.version || '1.0.9'));
 
     function syncSeg(id, val) { document.querySelectorAll(`#${id} button`).forEach(b => b.classList.toggle('active', b.dataset.val === val)); }
     function apply() {
@@ -514,11 +517,11 @@
       document.getElementById('dnsSelect').value = cfg.dns_provider || 'adguard';
       document.getElementById('customDnsRow').style.display = cfg.dns_provider === 'custom' ? 'flex' : 'none';
       document.getElementById('customDnsInput').value = cfg.custom_dns_url || '';
-      document.getElementById('engineSelect').value = cfg.search_engine || 'duckduckgo';
+      document.getElementById('engineSelect').value = cfg.search_engine || 'google_co_id';
       document.getElementById('dlPathText').textContent = cfg.download_path || 'Downloads';
       document.getElementById('sleepInput').value = cfg.sleep_timeout_secs || 300;
       document.getElementById('adblockInfo').textContent = `${(cfg.rule_count || 0).toLocaleString()} domain filter lokal`;
-      document.getElementById('aboutTitle').textContent = `Yuukaa Browser v${cfg.version || '1.0.8'}`;
+      document.getElementById('aboutTitle').textContent = `Yuukaa Browser v${cfg.version || '1.0.9'}`;
       document.getElementById('osTierPill').textContent = cfg.visual_tier || 'WebView2';
 
       const list = document.getElementById('allowList');

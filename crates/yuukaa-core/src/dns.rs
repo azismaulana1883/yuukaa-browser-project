@@ -96,20 +96,26 @@ pub fn build_webview2_args(
         "--disable-breakpad".to_string(),
         "--disable-domain-reliability".to_string(),
         "--disable-sync".to_string(),
-        "--disable-component-update".to_string(),
+        // Keep component registration active so WebView2 loads bundled WidevineCdm (DRM/Netflix).
         "--disable-default-apps".to_string(),
         "--disable-features=OptimizationHints,MediaRouter,Translate".to_string(),
         "--no-pings".to_string(),
     ];
 
+    let mut enabled_features: Vec<&str> = Vec::new();
     if let Some(template) = provider.doh_template(custom_url) {
-        args.push("--enable-features=DnsOverHttps".to_string());
+        enabled_features.push("DnsOverHttps");
         args.push("--dns-over-https-mode=secure".to_string());
         args.push(format!("--dns-over-https-templates={template}"));
     }
 
     if send_gpc_dnt {
-        args.push("--enable-features=GlobalPrivacyControl".to_string());
+        enabled_features.push("GlobalPrivacyControl");
+    }
+
+    if !enabled_features.is_empty() {
+        // Chromium overwrites repeated --enable-features flags, so join them once.
+        args.push(format!("--enable-features={}", enabled_features.join(",")));
     }
 
     if !hardware_accel {
@@ -235,8 +241,11 @@ mod tests {
         assert!(args.iter().any(|a| a == "--dns-over-https-mode=secure"));
         assert!(args.iter().any(|a| a.starts_with("--dns-over-https-templates=https://dns.adguard-dns.com/dns-query")));
         assert!(args.iter().any(|a| a == "--disable-background-networking"));
+        assert!(!args.iter().any(|a| a == "--disable-component-update"));
         assert!(args.iter().any(|a| a == "--no-pings"));
         assert!(args.iter().any(|a| a == "--disable-gpu"));
+        assert_eq!(args.iter().filter(|a| a.starts_with("--enable-features=")).count(), 1);
+        assert!(args.iter().any(|a| a == "--enable-features=DnsOverHttps,GlobalPrivacyControl"));
 
         let sys_args = build_webview2_args(DnsProvider::System, "", false, true);
         assert!(!sys_args.iter().any(|a| a.contains("dns-over-https")));

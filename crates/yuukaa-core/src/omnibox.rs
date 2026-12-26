@@ -12,52 +12,69 @@ use crate::history::HistoryEntry;
 #[serde(rename_all = "snake_case")]
 pub enum SearchEngine {
     #[default]
-    DuckDuckGo,
+    #[serde(rename = "google_co_id")]
+    GoogleCoId,
     Google,
+    DuckDuckGo,
     Bing,
     Brave,
     Startpage,
+    Yahoo,
+    Ecosia,
 }
 
 impl SearchEngine {
     pub fn from_id(id: &str) -> Self {
         match id.trim().to_ascii_lowercase().as_str() {
-            "google" => Self::Google,
+            "google_co_id" | "google.co.id" | "google_id" => Self::GoogleCoId,
+            "google" | "google.com" => Self::Google,
+            "duckduckgo" | "ddg" => Self::DuckDuckGo,
             "bing" => Self::Bing,
             "brave" => Self::Brave,
             "startpage" => Self::Startpage,
-            _ => Self::DuckDuckGo,
+            "yahoo" => Self::Yahoo,
+            "ecosia" => Self::Ecosia,
+            _ => Self::GoogleCoId,
         }
     }
 
     pub fn id(self) -> &'static str {
         match self {
-            Self::DuckDuckGo => "duckduckgo",
+            Self::GoogleCoId => "google_co_id",
             Self::Google => "google",
+            Self::DuckDuckGo => "duckduckgo",
             Self::Bing => "bing",
             Self::Brave => "brave",
             Self::Startpage => "startpage",
+            Self::Yahoo => "yahoo",
+            Self::Ecosia => "ecosia",
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::GoogleCoId => "Google Indonesia (google.co.id)",
+            Self::Google => "Google (google.com)",
             Self::DuckDuckGo => "DuckDuckGo (Private)",
-            Self::Google => "Google",
             Self::Bing => "Bing",
             Self::Brave => "Brave Search",
             Self::Startpage => "Startpage",
+            Self::Yahoo => "Yahoo",
+            Self::Ecosia => "Ecosia",
         }
     }
 
     pub fn search_url(self, query: &str) -> String {
         let encoded = utf8_percent_encode(query.trim(), NON_ALPHANUMERIC).to_string();
         match self {
-            Self::DuckDuckGo => format!("https://duckduckgo.com/?q={encoded}"),
+            Self::GoogleCoId => format!("https://www.google.co.id/search?q={encoded}"),
             Self::Google => format!("https://www.google.com/search?q={encoded}"),
+            Self::DuckDuckGo => format!("https://duckduckgo.com/?q={encoded}"),
             Self::Bing => format!("https://www.bing.com/search?q={encoded}"),
             Self::Brave => format!("https://search.brave.com/search?q={encoded}"),
             Self::Startpage => format!("https://www.startpage.com/sp/search?query={encoded}"),
+            Self::Yahoo => format!("https://search.yahoo.com/search?p={encoded}"),
+            Self::Ecosia => format!("https://www.ecosia.org/search?q={encoded}"),
         }
     }
 }
@@ -145,8 +162,10 @@ const INTERNAL_PAGES: &[(&str, &str)] = &[
 const OFFLINE_TOP_SITES: &[(&str, &str)] = &[
     ("YouTube", "https://www.youtube.com/"),
     ("GitHub", "https://github.com/"),
+    ("Google Indonesia", "https://www.google.co.id/"),
     ("Google", "https://www.google.com/"),
     ("DuckDuckGo", "https://duckduckgo.com/"),
+    ("Bing", "https://www.bing.com/"),
     ("Wikipedia", "https://www.wikipedia.org/"),
     ("Reddit", "https://www.reddit.com/"),
     ("Stack Overflow", "https://stackoverflow.com/"),
@@ -379,6 +398,15 @@ mod tests {
             resolve_input("how to write rust", SearchEngine::DuckDuckGo, true),
             NavigationTarget::Search(u) if u.starts_with("https://duckduckgo.com/?q=")
         ));
+        assert_eq!(SearchEngine::default(), SearchEngine::GoogleCoId);
+        assert_eq!(SearchEngine::from_id("google.co.id"), SearchEngine::GoogleCoId);
+        assert!(matches!(
+            resolve_input("berita hari ini", SearchEngine::default(), true),
+            NavigationTarget::Search(u) if u.starts_with("https://www.google.co.id/search?q=")
+        ));
+        assert!(SearchEngine::Bing.search_url("test").starts_with("https://www.bing.com/search?q="));
+        assert!(SearchEngine::Yahoo.search_url("test").starts_with("https://search.yahoo.com/search?p="));
+        assert!(SearchEngine::Ecosia.search_url("test").starts_with("https://www.ecosia.org/search?q="));
     }
 
     #[test]

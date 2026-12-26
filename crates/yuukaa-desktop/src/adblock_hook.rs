@@ -5,8 +5,9 @@
 pub fn attach_adblock_filter(
     webview: &wry::WebView,
     tab_id: u64,
-    state: std::sync::Arc<std::sync::Mutex<crate::AppState>>,
-    proxy: tao::event_loop::EventLoopProxy<crate::UserEvent>,
+    adblock: std::sync::Arc<std::sync::Mutex<yuukaa_core::adblock::AdBlockEngine>>,
+    pending_blocks: std::sync::Arc<std::sync::Mutex<Vec<(u64, String, String)>>>,
+    sync_tx: std::sync::mpsc::SyncSender<()>,
 ) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
@@ -37,7 +38,14 @@ pub fn attach_adblock_filter(
                     return Ok(());
                 }
                 let uri = take_pwstr(uri_ptr);
-                if uri.starts_with("http://yuukaa.") || uri.starts_with("https://yuukaa.") || uri.starts_with("yuukaa://") {
+                // Fast-skip non-network schemes and internal origins before touching any lock.
+                if !(uri.starts_with("http://")
+                    || uri.starts_with("https://")
+                    || uri.starts_with("ws://")
+                    || uri.starts_with("wss://"))
+                    || uri.starts_with("http://yuukaa.")
+                    || uri.starts_with("https://yuukaa.")
+                {
                     return Ok(());
                 }
 
@@ -50,25 +58,14 @@ pub fn attach_adblock_filter(
                     }
                 });
 
-                let blocked_evt = if let Ok(mut st) = state.lock() {
-                    st.adblock.check_and_record(&uri, page_url.as_deref())
+                // Only lock AdBlockEngine here so heavy page bursts never contend on AppState/disk I/O.
+                let blocked_evt = if let Ok(mut engine) = adblock.lock() {
+                    engine.check_and_record(&uri, page_url.as_deref())
                 } else {
                     None
                 };
 
                 if let Some(evt) = blocked_evt {
-                    if let Ok(mut st) = state.lock() {
-                        let ts = crate::now_hms();
-                        if let Some(tab) = st.tabs.iter_mut().find(|t| t.id == tab_id) {
-                            tab.console.push(
-                                ts,
-                                yuukaa_core::console::ConsoleLevel::Blocked,
-                                format!("Blocked {} ({})", evt.domain, evt.reason),
-                                "shield",
-                            );
-                        }
-                    }
-                    let _ = proxy.send_event(crate::UserEvent::SyncShell);
                     if let Ok(resp) = env.CreateWebResourceResponse(
                         None,
                         403,
@@ -77,6 +74,12 @@ pub fn attach_adblock_filter(
                     ) {
                         let _ = args.SetResponse(&resp);
                     }
+                    if let Ok(mut q) = pending_blocks.lock()
+                        && q.len() < 256
+                    {
+                        q.push((tab_id, evt.domain, evt.reason));
+                    }
+                    let _ = sync_tx.try_send(());
                 }
                 Ok(())
             })),
@@ -89,7 +92,7 @@ pub fn attach_adblock_filter(
 pub fn attach_adblock_filter(
     _webview: &wry::WebView,
     _tab_id: u64,
-    _state: std::sync::Arc<std::sync::Mutex<crate::AppState>>,
-    _proxy: tao::event_loop::EventLoopProxy<crate::UserEvent>,
-) {
-}
+    _adblock: std::sync::Arc<std::sync::Mutex<yuukaa_core::adblock::AdBlockEngine>>,
+    _pending_blocks: std::sync::Arc<std::sync::Mutex<Vec<(u64, String, String)>>>,
+    _sync_tx: std::sync::mpsc::SyncSender<()>,
+) {}

@@ -7,6 +7,8 @@ mod win_platform;
 
 use std::collections::HashMap;
 use std::fs;
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -52,6 +54,7 @@ pub struct TabMeta {
 pub struct ChromeMetrics {
     pub header_h: f64,
     pub sidebar_w: f64,
+    pub sidebar_top: f64,
     pub console_dock_right: bool,
     pub console_size: f64,
     pub omni_x: f64,
@@ -66,6 +69,7 @@ impl Default for ChromeMetrics {
         Self {
             header_h: 84.0,
             sidebar_w: 0.0,
+            sidebar_top: 48.0,
             console_dock_right: false,
             console_size: 220.0,
             omni_x: 160.0,
@@ -77,10 +81,15 @@ impl Default for ChromeMetrics {
     }
 }
 
+pub enum SaveJob {
+    History(HistoryStore, PathBuf),
+}
+
 pub struct AppState {
     pub paths: AppPaths,
     pub config: YuukaaConfig,
-    pub adblock: AdBlockEngine,
+    pub adblock: Arc<Mutex<AdBlockEngine>>,
+    pub pending_blocks: Arc<Mutex<Vec<(u64, String, String)>>>,
     pub bookmarks: BookmarkStore,
     pub history: HistoryStore,
     pub downloads: Arc<Mutex<Vec<DownloadItem>>>,
@@ -93,6 +102,7 @@ pub struct AppState {
     pub chrome: ChromeMetrics,
     pub viewport_phys: compat::Rect,
     pub viewport: Rect,
+    pub save_tx: Option<Sender<SaveJob>>,
 }
 
 impl AppState {
@@ -107,10 +117,26 @@ impl AppState {
         let bookmarks = BookmarkStore::load_or_default(&paths.bookmarks_file);
         let history = HistoryStore::load_or_default(&paths.history_file);
 
+        let (save_tx, save_rx) = mpsc::channel::<SaveJob>();
+        thread::spawn(move || {
+            while let Ok(mut job) = save_rx.recv() {
+                // Coalesce queued snapshots so burst navigation only writes the latest state once.
+                while let Ok(newer) = save_rx.try_recv() {
+                    job = newer;
+                }
+                match job {
+                    SaveJob::History(store, path) => {
+                        let _ = store.save_to(&path);
+                    }
+                }
+            }
+        });
+
         Self {
             paths,
             config,
-            adblock,
+            adblock: Arc::new(Mutex::new(adblock)),
+            pending_blocks: Arc::new(Mutex::new(Vec::new())),
             bookmarks,
             history,
             downloads: Arc::new(Mutex::new(Vec::new())),
@@ -131,6 +157,7 @@ impl AppState {
                 position: PhysicalPosition::new(0i32, 86i32).into(),
                 size: PhysicalSize::new(1280u32, 660u32).into(),
             },
+            save_tx: Some(save_tx),
         }
     }
 
@@ -147,6 +174,17 @@ impl AppState {
             let _ = self.history.save_to(&self.paths.history_file);
         }
     }
+
+    pub fn save_history_async(&self) {
+        if self.config.save_history
+            && let Some(tx) = &self.save_tx
+        {
+            let _ = tx.send(SaveJob::History(
+                self.history.clone(),
+                self.paths.history_file.clone(),
+            ));
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -155,7 +193,9 @@ pub enum UserEvent {
     TabIpc { tab_id: u64, body: String },
     TabTitle { tab_id: u64, title: String },
     TabFavicon { tab_id: u64, favicon: Option<String> },
-    TabNavigate { tab_id: u64, url: String },
+    TabUrlChanged { tab_id: u64, url: String },
+    RedirectTab { tab_id: u64, url: String },
+    TabProcessFailed { tab_id: u64, kind: i32 },
     NewTab { url: String, incognito: bool },
     StartDownload(String),
     SyncShell,
@@ -173,6 +213,9 @@ pub enum UserEvent {
     SuggestPick(String),
     SuggestHighlight(i32),
     SuggestHide,
+    SidebarHover(bool),
+    SidebarDrawerHidden,
+    DrawerPick(serde_json::Value),
     OpenMenu,
     MenuPick(String),
     Shortcut(ShortcutAction),
@@ -333,6 +376,18 @@ fn build_shell_payload(st: &AppState) -> serde_json::Value {
         })
         .collect();
 
+    let (site_allowlisted, blocked_total, recent_blocks) = st
+        .adblock
+        .lock()
+        .map(|ab| {
+            (
+                ab.is_site_allowlisted(&current_host),
+                ab.total_blocked(),
+                ab.recent_blocks(),
+            )
+        })
+        .unwrap_or((false, 0, Vec::new()));
+
     serde_json::json!({
         "theme_mode": st.config.theme.id(),
         "effective_theme": if is_dark(&st.config) { "dark" } else { "light" },
@@ -347,22 +402,130 @@ fn build_shell_payload(st: &AppState) -> serde_json::Value {
         "current_url": current_url,
         "current_host": current_host,
         "is_bookmarked": st.bookmarks.is_bookmarked(&current_url),
-        "site_allowlisted": st.adblock.is_site_allowlisted(&current_host),
-        "blocked_total": st.adblock.total_blocked(),
-        "recent_blocks": st.adblock.recent_blocks(),
+        "site_allowlisted": site_allowlisted,
+        "blocked_total": blocked_total,
+        "recent_blocks": recent_blocks,
         "console_logs": console_logs,
         "console_errors": console_errors,
         "downloads_active": downloads_active,
         "bookmarks": st.bookmarks.items,
-        "history": st.history.entries.iter().take(40).collect::<Vec<_>>(),
     })
 }
 
-fn push_shell_state(shell: &WebView, state: &Arc<Mutex<AppState>>) {
-    if let Ok(st) = state.lock() {
-        let json = build_shell_payload(&st).to_string();
-        let _ = shell.evaluate_script(&format!("window.__yuukaaShellState && window.__yuukaaShellState({json});"));
+fn drain_pending_blocks(state: &Arc<Mutex<AppState>>) {
+    let pending_arc = {
+        let Ok(st) = state.lock() else {
+            return;
+        };
+        Arc::clone(&st.pending_blocks)
+    };
+    let events = {
+        let Ok(mut q) = pending_arc.lock() else {
+            return;
+        };
+        if q.is_empty() {
+            return;
+        }
+        std::mem::take(&mut *q)
+    };
+    if let Ok(mut st) = state.lock() {
+        let ts = now_hms();
+        for (tab_id, domain, reason) in events {
+            if let Some(tab) = st.tabs.iter_mut().find(|t| t.id == tab_id) {
+                tab.console.push(
+                    ts.clone(),
+                    ConsoleLevel::Blocked,
+                    format!("Blocked {domain} ({reason})"),
+                    "shield",
+                );
+            }
+        }
     }
+}
+
+fn apply_tab_url_update(st: &mut AppState, tab_id: u64, raw_url: &str) -> bool {
+    let pretty = prettify_url(raw_url);
+    if pretty.is_empty() || pretty == "about:blank" {
+        return false;
+    }
+    let (changed, incognito, title, save_hist) = {
+        let Some(t) = st.tabs.iter_mut().find(|x| x.id == tab_id) else {
+            return false;
+        };
+        let changed = t.url != pretty;
+        t.url = pretty.clone();
+        t.last_accessed = Instant::now();
+        if pretty.starts_with("yuukaa://") {
+            t.favicon = None;
+        }
+        (changed, t.incognito, t.title.clone(), st.config.save_history)
+    };
+    let already_top = st
+        .history
+        .entries
+        .first()
+        .is_some_and(|e| e.url == pretty);
+    if (changed || !already_top) && st.history.record(&title, &pretty, unix_now(), incognito, save_hist) {
+        st.save_history_async();
+    }
+    changed
+}
+
+fn build_drawer_payload(st: &AppState) -> serde_json::Value {
+    let tabs_json: Vec<serde_json::Value> = st
+        .tabs
+        .iter()
+        .map(|t| {
+            serde_json::json!({
+                "id": t.id,
+                "title": t.title,
+                "favicon": t.favicon,
+                "incognito": t.incognito,
+                "sleeping": t.lifecycle == TabLifecycle::Sleeping,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "theme": if is_dark(&st.config) { "dark" } else { "light" },
+        "accent": st.config.accent.id(),
+        "active_tab_id": st.active_tab_id,
+        "tabs": tabs_json,
+    })
+}
+
+fn sync_sidebar_drawer(
+    sidebar_wv: &WebView,
+    sidebar_win: &Window,
+    sidebar_drawer_open: &mut bool,
+    state: &Arc<Mutex<AppState>>,
+) {
+    if !*sidebar_drawer_open {
+        return;
+    }
+    let (is_vertical, payload) = {
+        let Ok(st) = state.lock() else {
+            return;
+        };
+        (st.config.layout == DesktopLayout::Vertical, build_drawer_payload(&st))
+    };
+    if !is_vertical {
+        *sidebar_drawer_open = false;
+        webview_events::hide_popup(sidebar_win);
+        return;
+    }
+    let _ = sidebar_wv.evaluate_script(&format!(
+        "window.__yuukaaDrawerSync && window.__yuukaaDrawerSync({payload});"
+    ));
+}
+
+fn push_shell_state(shell: &WebView, state: &Arc<Mutex<AppState>>) {
+    let payload = {
+        let Ok(st) = state.lock() else {
+            return;
+        };
+        build_shell_payload(&st).to_string()
+    };
+    let _ = shell.evaluate_script(&format!("window.__yuukaaShellState && window.__yuukaaShellState({payload});"));
 }
 
 fn apply_tab_visibility_and_bounds(
@@ -391,6 +554,7 @@ fn apply_tab_visibility_and_bounds(
         let show = is_active && !overlay_open;
         let _ = wv.set_visible(show);
         if show && can_resize_map.get(&id).copied().unwrap_or(false) {
+            webview_events::configure_child_webview_window(wv, true);
             webview_events::set_webview_rect_physical(wv, viewport_phys);
         }
     }
@@ -409,14 +573,7 @@ fn recalc_and_apply_bounds(
         return;
     }
 
-    if !is_fullscreen {
-        let _ = shell_wv.set_visible(true);
-        webview_events::set_shell_bounds_physical(shell_wv, win_size.width, win_size.height);
-    } else {
-        let _ = shell_wv.set_visible(false);
-    }
-
-    let rect = {
+    let (rect, shell_h) = {
         let Ok(mut st) = state.lock() else {
             return;
         };
@@ -436,9 +593,23 @@ fn recalc_and_apply_bounds(
             position: PhysicalPosition::new(r.x, r.y).into(),
             size: PhysicalSize::new(r.width.max(1) as u32, r.height.max(1) as u32).into(),
         };
-        r
+        // Avoid overlapping the active tab's DirectComposition surface with a full-screen shell_wv
+        // whenever no overlay, console dock, or vertical sidebar needs full-height shell painting.
+        let need_full_shell = st.overlay_open || st.console_open || st.config.layout == DesktopLayout::Vertical;
+        let sh = if need_full_shell {
+            win_size.height
+        } else {
+            (r.y.max(1) as u32).min(win_size.height)
+        };
+        (r, sh)
     };
     let _ = rect;
+    if !is_fullscreen {
+        let _ = shell_wv.set_visible(true);
+        webview_events::set_shell_bounds_physical(shell_wv, win_size.width, shell_h);
+    } else {
+        let _ = shell_wv.set_visible(false);
+    }
     apply_tab_visibility_and_bounds(tabs_wv, state);
 }
 
@@ -452,20 +623,32 @@ fn create_tab_webview(
     browser_args: &str,
     state: &Arc<Mutex<AppState>>,
     proxy: &EventLoopProxy<UserEvent>,
+    sync_tx: &SyncSender<()>,
 ) -> wry::Result<WebView> {
     let st_proto = Arc::clone(state);
     let st_nav = Arc::clone(state);
-    let st_cfg = state.lock().unwrap().config.clone();
+    let (st_cfg, adblock_arc, pending_arc) = {
+        let st = state.lock().unwrap();
+        (
+            st.config.clone(),
+            Arc::clone(&st.adblock),
+            Arc::clone(&st.pending_blocks),
+        )
+    };
+    let adblock_nav = Arc::clone(&adblock_arc);
     let p_ipc = proxy.clone();
     let p_title = proxy.clone();
     let p_nav = proxy.clone();
     let p_nw = proxy.clone();
     let p_dl = proxy.clone();
+    let sync_nav = sync_tx.clone();
 
     let viewport = state.lock().unwrap().viewport;
     let mapped_url = map_to_webview_url(initial_url, incognito);
 
     let mut init_script = String::from(shims::CONSOLE_BRIDGE_JS);
+    init_script.push('\n');
+    init_script.push_str(shims::SCROLL_STALL_GUARD_JS);
     if st_cfg.cosmetic_filter {
         init_script.push('\n');
         init_script.push_str(shims::COSMETIC_JS);
@@ -510,10 +693,6 @@ fn create_tab_webview(
                 || nav_url.starts_with("https://yuukaa.")
                 || nav_url == "about:blank"
             {
-                let _ = p_nav.send_event(UserEvent::TabNavigate {
-                    tab_id,
-                    url: nav_url,
-                });
                 return true;
             }
 
@@ -522,21 +701,25 @@ fn create_tab_webview(
                 return false;
             }
 
-            let (strip, https_only, blocked) = {
-                let Ok(mut st) = st_nav.lock() else {
+            let (strip, https_only) = {
+                let Ok(st) = st_nav.lock() else {
                     return true;
                 };
-                let b = st.adblock.check_and_record(&nav_url, None);
-                (st.config.strip_tracking_params, st.config.https_only, b)
+                (st.config.strip_tracking_params, st.config.https_only)
+            };
+
+            let blocked = if let Ok(mut ab) = adblock_nav.lock() {
+                ab.check_and_record(&nav_url, None)
+            } else {
+                None
             };
 
             if let Some(evt) = blocked {
                 let _ = p_nav.send_event(UserEvent::StatusPill(format!("Diblokir: {}", evt.domain)));
-                let _ = p_nav.send_event(UserEvent::SyncShell);
+                let _ = sync_nav.try_send(());
                 return false;
             }
 
-            // Rewrite tracking params / HTTP upgrade cleanly when needed
             let mut clean = nav_url.clone();
             if https_only {
                 clean = privacy::maybe_upgrade_https(&clean, true);
@@ -551,18 +734,11 @@ fn create_tab_webview(
                 }
             }
             if clean != nav_url {
-                let _ = p_nav.send_event(UserEvent::TabNavigate {
-                    tab_id,
-                    url: clean,
-                });
-                // Still let load proceed? Trigger explicit redirect cleanly via event loop.
-                return true;
+                // Cancel unstripped/insecure load and redirect cleanly; SourceChanged syncs final tab.url.
+                let _ = p_nav.send_event(UserEvent::RedirectTab { tab_id, url: clean });
+                return false;
             }
 
-            let _ = p_nav.send_event(UserEvent::TabNavigate {
-                tab_id,
-                url: nav_url,
-            });
             true
         });
 
@@ -577,7 +753,9 @@ fn create_tab_webview(
     }
 
     let wv = builder.build_as_child(window)?;
-    adblock_hook::attach_adblock_filter(&wv, tab_id, Arc::clone(state), proxy.clone());
+    webview_events::configure_child_webview_window(&wv, true);
+    adblock_hook::attach_adblock_filter(&wv, tab_id, adblock_arc, pending_arc, sync_tx.clone());
+    webview_events::attach_navigation_sync(&wv, tab_id, proxy.clone());
     webview_events::attach_accelerators(&wv, proxy.clone());
     webview_events::attach_fullscreen_handler(&wv, tab_id, proxy.clone());
     webview_events::attach_favicon_handler(&wv, tab_id, proxy.clone());
@@ -593,6 +771,7 @@ fn spawn_new_tab(
     browser_args: &str,
     state: &Arc<Mutex<AppState>>,
     proxy: &EventLoopProxy<UserEvent>,
+    sync_tx: &SyncSender<()>,
     raw_url: &str,
     incognito: bool,
 ) {
@@ -605,7 +784,7 @@ fn spawn_new_tab(
     };
     let url = resolved.as_url_str().to_string();
 
-    if let Ok(wv) = create_tab_webview(window, web_ctx, tab_id, &url, incognito, browser_args, state, proxy) {
+    if let Ok(wv) = create_tab_webview(window, web_ctx, tab_id, &url, incognito, browser_args, state, proxy, sync_tx) {
         tabs_wv.insert(tab_id, wv);
         if let Ok(mut st) = state.lock() {
             let label = if incognito {
@@ -664,6 +843,21 @@ fn main() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
+    // Coalesce burst AdBlock/console events so heavy sites never flood shell_wv while scrolling.
+    let (sync_tx, sync_rx) = mpsc::sync_channel::<()>(1);
+    {
+        let p = proxy.clone();
+        thread::spawn(move || {
+            while sync_rx.recv().is_ok() {
+                thread::sleep(Duration::from_millis(100));
+                while sync_rx.try_recv().is_ok() {}
+                if p.send_event(UserEvent::SyncShell).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
     // Background memory saver tick (every 60s)
     {
         let p = proxy.clone();
@@ -679,6 +873,7 @@ fn main() {
         .with_title(format!("{} v{}", yuukaa_core::APP_NAME, yuukaa_core::APP_VERSION))
         .with_inner_size(LogicalSize::new(1340.0, 820.0))
         .with_min_inner_size(LogicalSize::new(720.0, 480.0))
+        .with_maximized(true)
         .build(&event_loop)
         .expect("Failed to create window");
 
@@ -720,6 +915,7 @@ fn main() {
     let shell_wv = shell_builder
         .build_as_child(&window)
         .expect("Failed to create Yuukaa shell WebView");
+    webview_events::configure_child_webview_window(&shell_wv, false);
     webview_events::attach_accelerators(&shell_wv, proxy.clone());
 
     // Floating suggestion popup window (shares yuukaa.localhost origin -> minimal RAM,
@@ -772,6 +968,59 @@ fn main() {
         .expect("Failed to create suggestion popup WebView");
     webview_events::attach_accelerators(&suggest_wv, proxy.clone());
 
+    // Floating animated vertical sidebar drawer overlay (renders above DirectComposition video/webviews).
+    let mut sidebar_win_builder = WindowBuilder::new()
+        .with_title("Yuukaa Sidebar")
+        .with_decorations(false)
+        .with_resizable(false)
+        .with_visible(false)
+        .with_focused(false)
+        .with_always_on_top(true)
+        .with_transparent(true)
+        .with_inner_size(LogicalSize::new(240.0, 720.0));
+    #[cfg(windows)]
+    {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        sidebar_win_builder = sidebar_win_builder.with_skip_taskbar(true);
+    }
+    let sidebar_win = sidebar_win_builder
+        .build(&event_loop)
+        .expect("Failed to create sidebar drawer window");
+    webview_events::apply_no_activate_popup_style(&sidebar_win);
+
+    let sb_state = Arc::clone(&state);
+    let sb_proxy = proxy.clone();
+    let mut sb_builder = WebViewBuilder::new_with_web_context(&mut web_ctx)
+        .with_transparent(true)
+        .with_url("yuukaa://localhost/suggest.html?mode=drawer")
+        .with_custom_protocol("yuukaa".to_string(), move |_id, req| {
+            let uri = req.uri().to_string();
+            protocols::handle_yuukaa_protocol(&uri, false, &sb_state)
+        })
+        .with_ipc_handler(move |req| {
+            if let Ok(msg) = serde_json::from_str::<GenericMsg>(req.body()) {
+                if msg.kind == "drawer_pick" {
+                    let _ = sb_proxy.send_event(UserEvent::DrawerPick(msg.rest));
+                } else if msg.kind == "sidebar_drawer_hidden" {
+                    let _ = sb_proxy.send_event(UserEvent::SidebarDrawerHidden);
+                }
+            }
+        });
+    #[cfg(windows)]
+    {
+        sb_builder = sb_builder.with_additional_browser_args(&browser_args);
+        sb_builder = sb_builder.with_theme(if dark { wry::Theme::Dark } else { wry::Theme::Light });
+    }
+    let sidebar_wv = sb_builder
+        .build(&sidebar_win)
+        .expect("Failed to create sidebar drawer WebView");
+    webview_events::attach_accelerators(&sidebar_wv, proxy.clone());
+
+    let initial_url = std::env::args()
+        .nth(1)
+        .filter(|s| !s.trim().is_empty() && !s.starts_with('-'))
+        .unwrap_or_else(|| "yuukaa://home".to_string());
+
     spawn_new_tab(
         &window,
         &mut web_ctx,
@@ -780,7 +1029,8 @@ fn main() {
         &browser_args,
         &state,
         &proxy,
-        "yuukaa://home",
+        &sync_tx,
+        &initial_url,
         false,
     );
     recalc_and_apply_bounds(&window, &shell_wv, &tabs_wv, &state, false);
@@ -789,6 +1039,7 @@ fn main() {
     let mut is_fullscreen = false;
     let mut was_maximized = false;
     let mut menu_open = false;
+    let mut sidebar_drawer_open = false;
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -812,25 +1063,47 @@ fn main() {
                 if window_id == window.id() =>
             {
                 menu_open = false;
+                sidebar_drawer_open = false;
                 webview_events::hide_popup(&suggest_win);
+                webview_events::hide_popup(&sidebar_win);
                 recalc_and_apply_bounds(&window, &shell_wv, &tabs_wv, &state, is_fullscreen);
             }
             Event::WindowEvent { window_id, event: WindowEvent::ScaleFactorChanged { .. }, .. }
                 if window_id == window.id() =>
             {
                 menu_open = false;
+                sidebar_drawer_open = false;
                 webview_events::hide_popup(&suggest_win);
+                webview_events::hide_popup(&sidebar_win);
                 recalc_and_apply_bounds(&window, &shell_wv, &tabs_wv, &state, is_fullscreen);
             }
             Event::WindowEvent { window_id, event: WindowEvent::Moved(_), .. }
                 if window_id == window.id() =>
             {
                 menu_open = false;
+                sidebar_drawer_open = false;
                 webview_events::hide_popup(&suggest_win);
+                webview_events::hide_popup(&sidebar_win);
+                webview_events::notify_position_changed(&shell_wv);
+                if let Some(active) = state.lock().ok().and_then(|s| s.active_tab_id)
+                    && let Some(wv) = tabs_wv.get(&active)
+                {
+                    webview_events::notify_position_changed(wv);
+                }
+            }
+            Event::WindowEvent { window_id, event: WindowEvent::Focused(false), .. }
+                if window_id == window.id() =>
+            {
+                if sidebar_drawer_open && !webview_events::is_cursor_in_window(&sidebar_win) {
+                    sidebar_drawer_open = false;
+                    webview_events::hide_popup(&sidebar_win);
+                }
             }
             Event::UserEvent(ue) => match ue {
                 UserEvent::SyncShell => {
+                    drain_pending_blocks(&state);
                     push_shell_state(&shell_wv, &state);
+                    sync_sidebar_drawer(&sidebar_wv, &sidebar_win, &mut sidebar_drawer_open, &state);
                 }
                 UserEvent::StatusPill(msg) => {
                     let j = serde_json::json!(msg);
@@ -839,14 +1112,24 @@ fn main() {
                 UserEvent::TabTitle { tab_id, title } => {
                     let clean = if title.trim().is_empty() { "Tab Baru".to_string() } else { title };
                     if let Ok(mut st) = state.lock() {
-                        if let Some(t) = st.tabs.iter_mut().find(|x| x.id == tab_id) {
+                        let meta = if let Some(t) = st.tabs.iter_mut().find(|x| x.id == tab_id) {
                             t.title = clean.clone();
-                        }
+                            Some((t.url.clone(), t.incognito))
+                        } else {
+                            None
+                        };
                         if Some(tab_id) == st.active_tab_id {
                             window.set_title(&format!("{clean} — {}", yuukaa_core::APP_NAME));
                         }
+                        if let Some((tab_url, inc)) = meta {
+                            let save_hist = st.config.save_history;
+                            if st.history.record(&clean, &tab_url, unix_now(), inc, save_hist) {
+                                st.save_history_async();
+                            }
+                        }
                     }
                     push_shell_state(&shell_wv, &state);
+                    sync_sidebar_drawer(&sidebar_wv, &sidebar_win, &mut sidebar_drawer_open, &state);
                 }
                 UserEvent::TabFavicon { tab_id, favicon } => {
                     if let Ok(mut st) = state.lock()
@@ -855,29 +1138,41 @@ fn main() {
                         t.favicon = favicon;
                     }
                     push_shell_state(&shell_wv, &state);
+                    sync_sidebar_drawer(&sidebar_wv, &sidebar_win, &mut sidebar_drawer_open, &state);
                 }
-                UserEvent::TabNavigate { tab_id, url } => {
-                    let pretty = prettify_url(&url);
-                    if let Ok(mut st) = state.lock() {
-                        let (incognito, title, save_hist) = {
-                            if let Some(t) = st.tabs.iter_mut().find(|x| x.id == tab_id) {
-                                t.url = pretty.clone();
-                                if pretty.starts_with("yuukaa://") {
-                                    t.favicon = None;
-                                }
-                                (t.incognito, t.title.clone(), st.config.save_history)
-                            } else {
-                                (true, String::new(), false)
-                            }
-                        };
-                        if st.history.record(&title, &pretty, unix_now(), incognito, save_hist) {
-                            st.save_history();
-                        }
+                UserEvent::TabUrlChanged { tab_id, url } => {
+                    let changed = if let Ok(mut st) = state.lock() {
+                        apply_tab_url_update(&mut st, tab_id, &url)
+                    } else {
+                        false
+                    };
+                    if changed {
+                        push_shell_state(&shell_wv, &state);
                     }
-                    push_shell_state(&shell_wv, &state);
+                }
+                UserEvent::RedirectTab { tab_id, url } => {
+                    if let Some(wv) = tabs_wv.get(&tab_id) {
+                        let inc = state
+                            .lock()
+                            .ok()
+                            .and_then(|s| s.tabs.iter().find(|t| t.id == tab_id).map(|t| t.incognito))
+                            .unwrap_or(false);
+                        let _ = wv.load_url(&map_to_webview_url(&url, inc));
+                    }
+                }
+                UserEvent::TabProcessFailed { tab_id, kind } => {
+                    // Automatically reload exited renderers (1/3) so a tab never stays frozen on crash.
+                    if matches!(kind, 1 | 3) {
+                        if let Some(wv) = tabs_wv.get(&tab_id) {
+                            let _ = wv.reload();
+                        }
+                        let _ = proxy.send_event(UserEvent::StatusPill("Tab dimuat ulang otomatis".to_string()));
+                    } else if kind == 2 {
+                        let _ = proxy.send_event(UserEvent::StatusPill("Halaman sedang sibuk".to_string()));
+                    }
                 }
                 UserEvent::NewTab { url, incognito } => {
-                    spawn_new_tab(&window, &mut web_ctx, &mut tabs_wv, &mut next_tab_id, &browser_args, &state, &proxy, &url, incognito);
+                    spawn_new_tab(&window, &mut web_ctx, &mut tabs_wv, &mut next_tab_id, &browser_args, &state, &proxy, &sync_tx, &url, incognito);
                     push_shell_state(&shell_wv, &state);
                 }
                 UserEvent::StartDownload(url) => {
@@ -1002,6 +1297,7 @@ fn main() {
                         &mut is_fullscreen,
                         &state,
                         &proxy,
+                        &sync_tx,
                     );
                 }
                 UserEvent::SuggestHighlight(idx) => {
@@ -1014,7 +1310,81 @@ fn main() {
                         webview_events::hide_popup(&suggest_win);
                     }
                 }
+                UserEvent::SidebarHover(open) => {
+                    if open {
+                        let (can_open, payload, sb_top) = {
+                            let st = state.lock().unwrap();
+                            let ok = !is_fullscreen
+                                && !menu_open
+                                && !st.overlay_open
+                                && st.config.layout == DesktopLayout::Vertical;
+                            (ok, build_drawer_payload(&st), st.chrome.sidebar_top)
+                        };
+                        if can_open {
+                            let scale = window.scale_factor();
+                            let win_pos = window.inner_position().unwrap_or(PhysicalPosition::new(0, 0));
+                            let win_size = window.inner_size();
+                            let top_px = (sb_top * scale).round() as i32;
+                            let pop_w = (240.0 * scale).round() as i32;
+                            let pop_h = (win_size.height as i32 - top_px).max(120);
+                            let _ = sidebar_wv.evaluate_script(&format!(
+                                "window.__yuukaaDrawerOpen && window.__yuukaaDrawerOpen({payload});"
+                            ));
+                            sidebar_drawer_open = true;
+                            webview_events::show_popup_no_activate(&sidebar_win, win_pos.x, win_pos.y + top_px, pop_w, pop_h);
+                        }
+                    } else if sidebar_drawer_open && !webview_events::is_cursor_in_window(&sidebar_win) {
+                        let _ = sidebar_wv.evaluate_script("window.__yuukaaDrawerHide && window.__yuukaaDrawerHide();");
+                    }
+                }
+                UserEvent::SidebarDrawerHidden => {
+                    sidebar_drawer_open = false;
+                    webview_events::hide_popup(&sidebar_win);
+                }
+                UserEvent::DrawerPick(rest) => {
+                    let action = rest.get("action").and_then(|v| v.as_str()).unwrap_or("");
+                    let mut close_now = false;
+                    let msg = match action {
+                        "switch_tab" => rest.get("id").and_then(|v| v.as_u64()).map(|id| serde_json::json!({ "type": "switch_tab", "id": id })),
+                        "close_tab" => rest.get("id").and_then(|v| v.as_u64()).map(|id| serde_json::json!({ "type": "close_tab", "id": id })),
+                        "new_tab" => Some(serde_json::json!({ "type": "new_tab", "incognito": false })),
+                        "new_incognito" => Some(serde_json::json!({ "type": "new_tab", "incognito": true })),
+                        "toggle_layout" => {
+                            close_now = true;
+                            Some(serde_json::json!({ "type": "toggle_layout" }))
+                        }
+                        "navigate" => {
+                            close_now = true;
+                            rest.get("url").and_then(|v| v.as_str()).map(|u| serde_json::json!({ "type": "navigate", "url": u }))
+                        }
+                        _ => None,
+                    };
+                    if close_now {
+                        sidebar_drawer_open = false;
+                        webview_events::hide_popup(&sidebar_win);
+                    }
+                    if let Some(m) = msg {
+                        let s = m.to_string();
+                        handle_ipc_message(
+                            None,
+                            &s,
+                            &window,
+                            &mut web_ctx,
+                            &shell_wv,
+                            &mut tabs_wv,
+                            &mut next_tab_id,
+                            &browser_args,
+                            &mut is_fullscreen,
+                            &state,
+                            &proxy,
+                            &sync_tx,
+                        );
+                        sync_sidebar_drawer(&sidebar_wv, &sidebar_win, &mut sidebar_drawer_open, &state);
+                    }
+                }
                 UserEvent::OpenMenu => {
+                    sidebar_drawer_open = false;
+                    webview_events::hide_popup(&sidebar_win);
                     if menu_open || is_fullscreen {
                         menu_open = false;
                         webview_events::hide_popup(&suggest_win);
@@ -1042,6 +1412,7 @@ fn main() {
                         let menu_items = serde_json::json!([
                             { "label": "Tab Baru", "kbd": "Ctrl+T", "action": "new_tab" },
                             { "label": "Tab Incognito Baru", "kbd": "Ctrl+Shift+N", "action": "new_incognito" },
+                            { "label": "Cari di halaman", "kbd": "Ctrl+F", "action": "find_in_page" },
                             { "sep": true },
                             { "label": theme_mode_label, "kbd": "", "action": "toggle_theme" },
                             { "label": layout_label, "kbd": "", "action": "toggle_layout" },
@@ -1065,7 +1436,7 @@ fn main() {
                         let scale = window.scale_factor();
                         let win_pos = window.inner_position().unwrap_or(PhysicalPosition::new(0, 0));
                         let pop_w_logical = 252.0;
-                        let pop_h_logical = 12.0 * 36.0 + 4.0 * 11.0 + 14.0;
+                        let pop_h_logical = 13.0 * 36.0 + 4.0 * 11.0 + 14.0;
                         let pop_w = (pop_w_logical * scale).round() as i32;
                         let pop_h = (pop_h_logical * scale).round() as i32;
                         let pop_x = win_pos.x + ((mx - pop_w_logical).max(8.0) * scale).round() as i32;
@@ -1083,6 +1454,7 @@ fn main() {
                     let msg = match action.as_str() {
                         "new_tab" => Some(serde_json::json!({ "type": "new_tab", "incognito": false })),
                         "new_incognito" => Some(serde_json::json!({ "type": "new_tab", "incognito": true })),
+                        "find_in_page" => Some(serde_json::json!({ "type": "find_in_page" })),
                         "toggle_theme" => Some(serde_json::json!({ "type": "toggle_theme" })),
                         "toggle_layout" => Some(serde_json::json!({ "type": "toggle_layout" })),
                         "bookmarks" => Some(serde_json::json!({ "type": "navigate", "url": "yuukaa://bookmarks" })),
@@ -1111,6 +1483,7 @@ fn main() {
                             &mut is_fullscreen,
                             &state,
                             &proxy,
+                            &sync_tx,
                         );
                     }
                 }
@@ -1118,7 +1491,9 @@ fn main() {
                     let is_active = state.lock().ok().and_then(|s| s.active_tab_id) == Some(tab_id);
                     if is_active {
                         menu_open = false;
+                        sidebar_drawer_open = false;
                         webview_events::hide_popup(&suggest_win);
+                        webview_events::hide_popup(&sidebar_win);
                         if enter && !is_fullscreen {
                             was_maximized = window.is_maximized();
                             is_fullscreen = true;
@@ -1150,7 +1525,7 @@ fn main() {
                         ShortcutAction::NewTab => {
                             menu_open = false;
                             webview_events::hide_popup(&suggest_win);
-                            spawn_new_tab(&window, &mut web_ctx, &mut tabs_wv, &mut next_tab_id, &browser_args, &state, &proxy, "yuukaa://home", false);
+                            spawn_new_tab(&window, &mut web_ctx, &mut tabs_wv, &mut next_tab_id, &browser_args, &state, &proxy, &sync_tx, "yuukaa://home", false);
                             recalc_and_apply_bounds(&window, &shell_wv, &tabs_wv, &state, is_fullscreen);
                             push_shell_state(&shell_wv, &state);
                             webview_events::focus_webview(&shell_wv);
@@ -1159,20 +1534,20 @@ fn main() {
                         ShortcutAction::NewIncognitoTab => {
                             menu_open = false;
                             webview_events::hide_popup(&suggest_win);
-                            spawn_new_tab(&window, &mut web_ctx, &mut tabs_wv, &mut next_tab_id, &browser_args, &state, &proxy, "yuukaa://incognito", true);
+                            spawn_new_tab(&window, &mut web_ctx, &mut tabs_wv, &mut next_tab_id, &browser_args, &state, &proxy, &sync_tx, "yuukaa://incognito", true);
                             recalc_and_apply_bounds(&window, &shell_wv, &tabs_wv, &state, is_fullscreen);
                             push_shell_state(&shell_wv, &state);
                         }
                         ShortcutAction::CloseTab => {
                             if let Some(id) = state.lock().ok().and_then(|s| s.active_tab_id) {
                                 let m = serde_json::json!({ "type": "close_tab", "id": id }).to_string();
-                                handle_ipc_message(None, &m, &window, &mut web_ctx, &shell_wv, &mut tabs_wv, &mut next_tab_id, &browser_args, &mut is_fullscreen, &state, &proxy);
+                                handle_ipc_message(None, &m, &window, &mut web_ctx, &shell_wv, &mut tabs_wv, &mut next_tab_id, &browser_args, &mut is_fullscreen, &state, &proxy, &sync_tx);
                             }
                         }
                         ShortcutAction::ReopenClosedTab => {
                             let last = state.lock().ok().and_then(|mut s| s.closed_urls.pop());
                             if let Some(u) = last {
-                                spawn_new_tab(&window, &mut web_ctx, &mut tabs_wv, &mut next_tab_id, &browser_args, &state, &proxy, &u, false);
+                                spawn_new_tab(&window, &mut web_ctx, &mut tabs_wv, &mut next_tab_id, &browser_args, &state, &proxy, &sync_tx, &u, false);
                                 recalc_and_apply_bounds(&window, &shell_wv, &tabs_wv, &state, is_fullscreen);
                                 push_shell_state(&shell_wv, &state);
                             }
@@ -1249,10 +1624,15 @@ fn main() {
                             let target_id = state.lock().ok().and_then(|s| s.tabs.get(idx).map(|t| t.id));
                             if let Some(id) = target_id {
                                 let m = serde_json::json!({ "type": "switch_tab", "id": id }).to_string();
-                                handle_ipc_message(None, &m, &window, &mut web_ctx, &shell_wv, &mut tabs_wv, &mut next_tab_id, &browser_args, &mut is_fullscreen, &state, &proxy);
+                                handle_ipc_message(None, &m, &window, &mut web_ctx, &shell_wv, &mut tabs_wv, &mut next_tab_id, &browser_args, &mut is_fullscreen, &state, &proxy, &sync_tx);
                             }
                         }
-                        ShortcutAction::FindInPage => {}
+                        ShortcutAction::FindInPage => {
+                            menu_open = false;
+                            webview_events::hide_popup(&suggest_win);
+                            let m = serde_json::json!({ "type": "find_in_page" }).to_string();
+                            handle_ipc_message(None, &m, &window, &mut web_ctx, &shell_wv, &mut tabs_wv, &mut next_tab_id, &browser_args, &mut is_fullscreen, &state, &proxy, &sync_tx);
+                        }
                     }
                 }
                 UserEvent::ExportSyncPath { path, passphrase } => {
@@ -1275,15 +1655,22 @@ fn main() {
                 UserEvent::ImportSyncPath { path, passphrase } => {
                     let msg = match fs::read(&path).map_err(|e| e.to_string()).and_then(|b| sync::decrypt_bundle(&b, &passphrase)) {
                         Ok(bundle) => {
-                            if let Ok(mut st) = state.lock() {
+                            let adblock_arc = if let Ok(mut st) = state.lock() {
                                 let en = bundle.config.adblock_enabled;
                                 let allow = bundle.config.adblock_allowlist.clone();
                                 st.config = bundle.config;
                                 st.bookmarks.items = bundle.bookmarks;
-                                st.adblock.set_enabled(en);
-                                st.adblock.set_site_allowlist(&allow);
                                 st.save_config();
                                 st.save_bookmarks();
+                                Some((Arc::clone(&st.adblock), en, allow))
+                            } else {
+                                None
+                            };
+                            if let Some((ab_arc, en, allow)) = adblock_arc
+                                && let Ok(mut ab) = ab_arc.lock()
+                            {
+                                ab.set_enabled(en);
+                                ab.set_site_allowlist(&allow);
                             }
                             push_shell_state(&shell_wv, &state);
                             "Sinkronisasi .yuukaa berhasil diimpor".to_string()
@@ -1335,6 +1722,7 @@ fn main() {
                         &mut is_fullscreen,
                         &state,
                         &proxy,
+                        &sync_tx,
                     );
                 }
                 UserEvent::ShellIpc(body) => {
@@ -1350,6 +1738,7 @@ fn main() {
                         &mut is_fullscreen,
                         &state,
                         &proxy,
+                        &sync_tx,
                     );
                 }
             },
@@ -1371,6 +1760,7 @@ fn handle_ipc_message(
     is_fullscreen: &mut bool,
     state: &Arc<Mutex<AppState>>,
     proxy: &EventLoopProxy<UserEvent>,
+    sync_tx: &SyncSender<()>,
 ) {
     let Ok(msg) = serde_json::from_str::<GenericMsg>(body) else {
         return;
@@ -1387,7 +1777,7 @@ fn handle_ipc_message(
                 {
                     t.console.push(now_hms(), ConsoleLevel::from_str_lossy(lvl), text, src);
                 }
-                push_shell_state(shell_wv, state);
+                let _ = sync_tx.try_send(());
             }
         }
         "chrome_metrics" => {
@@ -1395,6 +1785,7 @@ fn handle_ipc_message(
                 let old = st.chrome;
                 st.chrome.header_h = msg.rest.get("header_h").and_then(|v| v.as_f64()).unwrap_or(st.chrome.header_h);
                 st.chrome.sidebar_w = msg.rest.get("sidebar_w").and_then(|v| v.as_f64()).unwrap_or(st.chrome.sidebar_w);
+                st.chrome.sidebar_top = msg.rest.get("sidebar_top").and_then(|v| v.as_f64()).unwrap_or(st.chrome.header_h);
                 st.chrome.console_dock_right = msg.rest.get("console_dock_right").and_then(|v| v.as_bool()).unwrap_or(st.chrome.console_dock_right);
                 st.chrome.console_size = msg.rest.get("console_size").and_then(|v| v.as_f64()).unwrap_or(st.chrome.console_size);
                 st.chrome.omni_x = msg.rest.get("omni_x").and_then(|v| v.as_f64()).unwrap_or(st.chrome.omni_x);
@@ -1419,16 +1810,30 @@ fn handle_ipc_message(
         "suggest_hide" => {
             let _ = proxy.send_event(UserEvent::SuggestHide);
         }
+        "sidebar_hover" => {
+            let open = msg.rest.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
+            let _ = proxy.send_event(UserEvent::SidebarHover(open));
+        }
         "suggest_highlight" => {
             let idx = msg.rest.get("index").and_then(|v| v.as_i64()).unwrap_or(-1) as i32;
             let _ = proxy.send_event(UserEvent::SuggestHighlight(idx));
         }
         "overlay_state" => {
             let open = msg.rest.get("open").and_then(|v| v.as_bool()).unwrap_or(false);
-            if let Ok(mut st) = state.lock() {
+            let active_id = if let Ok(mut st) = state.lock() {
                 st.overlay_open = open;
+                st.active_tab_id
+            } else {
+                None
+            };
+            recalc_and_apply_bounds(window, shell_wv, tabs_wv, state, *is_fullscreen);
+            if !open
+                && !*is_fullscreen
+                && let Some(id) = active_id
+                && let Some(wv) = tabs_wv.get(&id)
+            {
+                webview_events::focus_webview(wv);
             }
-            apply_tab_visibility_and_bounds(tabs_wv, state);
         }
         "navigate" => {
             if let Some(raw) = msg.rest.get("url").and_then(|v| v.as_str()) {
@@ -1457,17 +1862,17 @@ fn handle_ipc_message(
             let inc = msg.kind == "new_incognito"
                 || msg.rest.get("incognito").and_then(|v| v.as_bool()).unwrap_or(false);
             let url = if inc { "yuukaa://incognito" } else { "yuukaa://home" };
-            spawn_new_tab(window, web_ctx, tabs_wv, next_id, browser_args, state, proxy, url, inc);
+            spawn_new_tab(window, web_ctx, tabs_wv, next_id, browser_args, state, proxy, sync_tx, url, inc);
             push_shell_state(shell_wv, state);
         }
         "switch_tab" => {
             if let Some(id) = msg.rest.get("id").and_then(|v| v.as_u64()) {
-                let wake_url = {
+                let (wake_url, overlay_open) = {
                     let Ok(mut st) = state.lock() else {
                         return;
                     };
                     st.active_tab_id = Some(id);
-                    if let Some(t) = st.tabs.iter_mut().find(|x| x.id == id) {
+                    let w = if let Some(t) = st.tabs.iter_mut().find(|x| x.id == id) {
                         t.last_accessed = Instant::now();
                         if t.lifecycle == TabLifecycle::Sleeping {
                             t.lifecycle = t.lifecycle.wake();
@@ -1477,7 +1882,8 @@ fn handle_ipc_message(
                         }
                     } else {
                         None
-                    }
+                    };
+                    (w, st.overlay_open)
                 };
                 if let Some((u, inc)) = wake_url
                     && let Some(wv) = tabs_wv.get(&id)
@@ -1487,6 +1893,12 @@ fn handle_ipc_message(
                     let _ = wv.load_url(&map_to_webview_url(&u, inc));
                 }
                 apply_tab_visibility_and_bounds(tabs_wv, state);
+                if !overlay_open
+                    && !*is_fullscreen
+                    && let Some(wv) = tabs_wv.get(&id)
+                {
+                    webview_events::focus_webview(wv);
+                }
                 push_shell_state(shell_wv, state);
             }
         }
@@ -1507,7 +1919,7 @@ fn handle_ipc_message(
                 }
                 tabs_wv.remove(&id);
                 if should_spawn_home {
-                    spawn_new_tab(window, web_ctx, tabs_wv, next_id, browser_args, state, proxy, "yuukaa://home", false);
+                    spawn_new_tab(window, web_ctx, tabs_wv, next_id, browser_args, state, proxy, sync_tx, "yuukaa://home", false);
                 }
                 apply_tab_visibility_and_bounds(tabs_wv, state);
                 push_shell_state(shell_wv, state);
@@ -1532,6 +1944,22 @@ fn handle_ipc_message(
                 && let Some(wv) = tabs_wv.get(&id)
             {
                 let _ = wv.reload();
+            }
+        }
+        "find_in_page" => {
+            let active_id = if let Ok(mut st) = state.lock() {
+                if st.overlay_open {
+                    st.overlay_open = false;
+                }
+                st.active_tab_id
+            } else {
+                None
+            };
+            recalc_and_apply_bounds(window, shell_wv, tabs_wv, state, *is_fullscreen);
+            if let Some(id) = active_id
+                && let Some(wv) = tabs_wv.get(&id)
+            {
+                webview_events::open_find_in_page(wv);
             }
         }
         "toggle_bookmark" => {
@@ -1695,10 +2123,17 @@ fn handle_ipc_message(
         }
         "toggle_allowlist" => {
             if let Some(domain) = msg.rest.get("domain").and_then(|v| v.as_str()) {
-                if let Ok(mut st) = state.lock() {
-                    st.adblock.toggle_site_allowlist(domain);
-                    st.config.adblock_allowlist = st.adblock.allowlist();
-                    st.save_config();
+                let adblock_arc = state.lock().ok().map(|st| Arc::clone(&st.adblock));
+                if let Some(ab_arc) = adblock_arc
+                    && let Ok(mut ab) = ab_arc.lock()
+                {
+                    ab.toggle_site_allowlist(domain);
+                    let allow = ab.allowlist();
+                    drop(ab);
+                    if let Ok(mut st) = state.lock() {
+                        st.config.adblock_allowlist = allow;
+                        st.save_config();
+                    }
                 }
                 push_shell_state(shell_wv, state);
                 if let Some(tid) = from_tab
@@ -1713,11 +2148,19 @@ fn handle_ipc_message(
             if let Some(raw_url) = msg.rest.get("url").and_then(|v| v.as_str()) {
                 if let Ok(parsed) = Url::parse(raw_url)
                     && let Some(host) = parsed.host_str()
-                    && let Ok(mut st) = state.lock()
                 {
-                    st.adblock.toggle_site_allowlist(host);
-                    st.config.adblock_allowlist = st.adblock.allowlist();
-                    st.save_config();
+                    let adblock_arc = state.lock().ok().map(|st| Arc::clone(&st.adblock));
+                    if let Some(ab_arc) = adblock_arc
+                        && let Ok(mut ab) = ab_arc.lock()
+                    {
+                        ab.toggle_site_allowlist(host);
+                        let allow = ab.allowlist();
+                        drop(ab);
+                        if let Ok(mut st) = state.lock() {
+                            st.config.adblock_allowlist = allow;
+                            st.save_config();
+                        }
+                    }
                 }
                 if let Some(tid) = from_tab.or_else(|| state.lock().ok().and_then(|s| s.active_tab_id))
                     && let Some(wv) = tabs_wv.get(&tid)
@@ -1733,11 +2176,18 @@ fn handle_ipc_message(
                     "developer" => PrivacyPreset::Developer,
                     _ => PrivacyPreset::Standard,
                 };
-                if let Ok(mut st) = state.lock() {
+                let update = if let Ok(mut st) = state.lock() {
                     st.config.apply_privacy_preset(preset);
                     let en = st.config.adblock_enabled;
-                    st.adblock.set_enabled(en);
                     st.save_config();
+                    Some((Arc::clone(&st.adblock), en))
+                } else {
+                    None
+                };
+                if let Some((ab_arc, en)) = update
+                    && let Ok(mut ab) = ab_arc.lock()
+                {
+                    ab.set_enabled(en);
                 }
                 push_shell_state(shell_wv, state);
             }
@@ -1811,7 +2261,9 @@ fn handle_ipc_message(
                         "adblock_enabled" => {
                             let en = val.as_bool().unwrap_or(true);
                             st.config.adblock_enabled = en;
-                            st.adblock.set_enabled(en);
+                            if let Ok(mut ab) = st.adblock.lock() {
+                                ab.set_enabled(en);
+                            }
                         }
                         "cosmetic_filter" => st.config.cosmetic_filter = val.as_bool().unwrap_or(true),
                         "strip_tracking_params" => {
@@ -2023,5 +2475,56 @@ mod tests {
             map_to_webview_url("yuukaa://blocked?url=https://ads.example/", false),
             format!("{expected_prefix}blocked.html?url=https://ads.example/")
         );
+    }
+
+    #[test]
+    fn spa_source_changed_updates_tab_url_and_deduplicates_history() {
+        let mut st = AppState {
+            paths: AppPaths::resolve(),
+            config: YuukaaConfig::default(),
+            adblock: Arc::new(Mutex::new(AdBlockEngine::new())),
+            pending_blocks: Arc::new(Mutex::new(Vec::new())),
+            bookmarks: BookmarkStore::default(),
+            history: HistoryStore::default(),
+            downloads: Arc::new(Mutex::new(Vec::new())),
+            download_handles: HashMap::new(),
+            tabs: vec![TabMeta {
+                id: 1,
+                title: "YouTube".to_string(),
+                url: "https://www.youtube.com/".to_string(),
+                favicon: None,
+                incognito: false,
+                lifecycle: TabLifecycle::Active,
+                last_accessed: Instant::now(),
+                console: ConsoleBuffer::default(),
+            }],
+            active_tab_id: Some(1),
+            closed_urls: Vec::new(),
+            console_open: false,
+            overlay_open: false,
+            chrome: ChromeMetrics::default(),
+            viewport_phys: compat::Rect {
+                x: 0,
+                y: 86,
+                width: 1280,
+                height: 660,
+            },
+            viewport: Rect {
+                position: PhysicalPosition::new(0i32, 86i32).into(),
+                size: PhysicalSize::new(1280u32, 660u32).into(),
+            },
+            save_tx: None,
+        };
+
+        assert!(!apply_tab_url_update(&mut st, 1, "about:blank"));
+        assert!(!apply_tab_url_update(&mut st, 1, "https://www.youtube.com/"));
+
+        let live_url = "https://www.youtube.com/live/pSDJdHbNzm0?si=ZL3lz9AagTgj4S4M";
+        assert!(apply_tab_url_update(&mut st, 1, live_url));
+        assert_eq!(st.tabs[0].url, live_url);
+        assert!(!apply_tab_url_update(&mut st, 1, live_url));
+        assert_eq!(st.history.entries.len(), 2);
+        assert_eq!(st.history.entries[0].url, live_url);
+        assert_eq!(st.history.entries[1].url, "https://www.youtube.com/");
     }
 }

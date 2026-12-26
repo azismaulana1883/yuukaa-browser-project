@@ -250,7 +250,7 @@
 
     <!-- Raycast Mono Footer Meta Strip -->
     <footer class="meta-strip home-foot anim-enter">
-      <span>v1.0.8</span><span class="sep">|</span>
+      <span>v1.0.9</span><span class="sep">|</span>
       <span>Windows 10/11</span><span class="sep">|</span>
       <span>WebView2</span><span class="sep">|</span>
       <span id="footRuleCount">89,735 filter lokal</span>
@@ -308,13 +308,13 @@
 
   <script>
     const CLOSE_SVG = '<svg class="ico" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>';
-    const ENGINES = [{ id: 'duckduckgo', short: 'DDG' }, { id: 'google', short: 'Google' }, { id: 'brave', short: 'Brave' }, { id: 'startpage', short: 'Start' }, { id: 'bing', short: 'Bing' }];
+    const ENGINES = [{ id: 'google_co_id', short: 'Google.co.id' }, { id: 'google', short: 'Google.com' }, { id: 'duckduckgo', short: 'DDG' }, { id: 'bing', short: 'Bing' }, { id: 'brave', short: 'Brave' }, { id: 'startpage', short: 'Start' }, { id: 'yahoo', short: 'Yahoo' }, { id: 'ecosia', short: 'Ecosia' }];
     const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     let ledgerTab = 'blocked';
     let state = window.__YUUKAA_INIT__ || {
       theme_mode: 'system', effective_theme: 'dark', accent: 'coral', home_mode: 'bento',
-      search_engine: 'duckduckgo', online_suggest_opt_in: false, dns_label: 'AdGuard',
+      search_engine: 'google_co_id', online_suggest_opt_in: false, dns_label: 'AdGuard',
       rule_count: 0, blocked_count: 0, recent_blocks: [], incognito: false,
       strip_tracking_params: true, scratchpad: '', bg_data_url: '', shortcuts: [],
       bookmarks: [], history: [],

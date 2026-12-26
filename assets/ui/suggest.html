@@ -4,8 +4,65 @@
   <meta charset="UTF-8" />
   <title>Suggestions</title>
   <link rel="stylesheet" href="tokens.css" />
+  <script src="vendor/motion.min.js"></script>
   <style>
     html, body { height: 100%; overflow: hidden; background: var(--bg-card); margin: 0; }
+    html.drawer-mode, body[data-mode="drawer"] { background: transparent !important; user-select: none; }
+    .drawer-panel {
+      width: 100%; height: 100vh; padding: 8px;
+      background: var(--frame);
+      border-right: 1px solid var(--divider);
+      display: flex; flex-direction: column; gap: 8px;
+      will-change: transform, opacity;
+    }
+    .d-btn {
+      width: 32px; height: 32px; border-radius: var(--radius-ctrl); border: none;
+      background: transparent; color: var(--text-muted); cursor: pointer;
+      display: grid; place-items: center; flex-shrink: 0;
+      transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    }
+    .d-btn:hover { background: var(--hover-soft); color: var(--text); }
+    .d-tabs { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+    .d-tab {
+      position: relative; display: flex; align-items: center; gap: 10px;
+      height: 40px; padding: 0 8px 0 10px; border-radius: var(--radius-ctrl);
+      color: var(--text-muted); cursor: pointer; font-size: 13px;
+      border: 1px solid transparent; flex-shrink: 0;
+      transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+    }
+    .d-tab:hover { background: var(--hover-soft); color: var(--text); }
+    .d-tab.active { background: var(--bg-subtle); color: var(--text); font-weight: 500; border-color: var(--divider); }
+    .d-tab.active::before {
+      content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px;
+      border-radius: 2px; background: var(--accent);
+    }
+    .d-fav { width: 20px; height: 20px; border-radius: 4px; object-fit: contain; flex-shrink: 0; }
+    .d-mark {
+      width: 20px; height: 20px; border-radius: var(--radius-icon); flex-shrink: 0;
+      display: grid; place-items: center; background: var(--bg-subtle);
+      color: var(--text-muted); font-family: var(--font-mono); font-size: 11px; font-weight: 500;
+    }
+    .d-tab.active .d-mark { background: var(--ember); color: var(--accent); }
+    .d-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .d-close {
+      width: 20px; height: 20px; border-radius: 4px; border: none; background: transparent;
+      color: var(--text-soft); cursor: pointer; display: none; place-items: center; flex-shrink: 0;
+      transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    }
+    .d-tab:hover .d-close, .d-tab.active .d-close { display: grid; }
+    .d-close:hover { background: var(--hover); color: var(--text); }
+    .d-add {
+      display: flex; align-items: center; gap: 8px; width: 100%; height: 36px; padding: 0 12px;
+      border-radius: var(--radius-ctrl); border: 1px solid var(--divider);
+      background: var(--omnibox); color: var(--text-muted); cursor: pointer;
+      font-family: inherit; font-size: 13px; font-weight: 500; flex-shrink: 0;
+      transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    }
+    .d-add:hover { background: var(--hover-soft); color: var(--text); }
+    .d-foot {
+      margin-top: auto; display: flex; align-items: center; justify-content: space-between;
+      padding-top: 8px; border-top: 1px solid var(--divider);
+    }
     .popup {
       height: 100%;
       background: var(--bg-card);
@@ -56,7 +113,16 @@
     let items = [];
     let activeIdx = -1;
     let queryText = '';
-    let mode = 'suggest';
+    let mode = new URLSearchParams(location.search).get('mode') === 'drawer' ? 'drawer' : 'suggest';
+    const REDUCED_MOTION = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const motionAnimate = window.Motion && typeof window.Motion.animate === 'function' ? window.Motion.animate : null;
+    let drawerAnim = null;
+    let drawerLeaveTimer = null;
+    let drawerClosing = false;
+    if (mode === 'drawer') {
+      document.documentElement.classList.add('drawer-mode');
+      document.body.dataset.mode = 'drawer';
+    }
 
     function post(msg) { try { window.ipc?.postMessage(JSON.stringify(msg)); } catch (_) {} }
     function esc(s) { return String(s || '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
@@ -137,6 +203,128 @@
       if (mode !== 'suggest') return;
       activeIdx = idx;
       renderSuggest();
+    };
+
+    const CLOSE_SVG = '<svg class="ico" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+    function ensureDrawerDom() {
+      const box = document.getElementById('list');
+      let panel = document.getElementById('drawerPanel');
+      if (panel) return panel;
+      box.className = '';
+      box.style.background = 'transparent';
+      box.style.height = '100%';
+      box.innerHTML = `
+        <div class="drawer-panel" id="drawerPanel">
+          <div class="d-tabs" id="dTabs"></div>
+          <button class="d-add" id="dNewTab" title="Tab baru (Ctrl+T)">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            <span>Tab baru</span>
+          </button>
+          <div class="d-foot">
+            <button class="d-btn" id="dIncognito" title="Incognito">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M3 12h18"/><circle cx="8.5" cy="16.5" r="2.5"/><circle cx="15.5" cy="16.5" r="2.5"/><path d="m5 12 2-6h10l2 6"/></svg>
+            </button>
+            <button class="d-btn" id="dBookmarks" title="Bookmarks">
+              <svg class="ico" viewBox="0 0 24 24"><path d="m12 3 2.7 5.5 6 .9-4.4 4.2 1 6L12 16.8l-5.3 2.8 1-6-4.4-4.2 6-.9z"/></svg>
+            </button>
+            <button class="d-btn" id="dDownloads" title="Downloads">
+              <svg class="ico" viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg>
+            </button>
+            <button class="d-btn" id="dSettings" title="Setelan">
+              <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>
+            </button>
+          </div>
+        </div>`;
+      panel = document.getElementById('drawerPanel');
+      panel.addEventListener('mouseenter', () => {
+        clearTimeout(drawerLeaveTimer);
+        if (drawerClosing) {
+          drawerClosing = false;
+          if (drawerAnim?.cancel) drawerAnim.cancel();
+          panel.style.transform = 'translateX(0px)';
+          panel.style.opacity = '1';
+        }
+      });
+      panel.addEventListener('mouseleave', () => {
+        clearTimeout(drawerLeaveTimer);
+        drawerLeaveTimer = setTimeout(() => window.__yuukaaDrawerHide(), 110);
+      });
+      document.getElementById('dNewTab').onmousedown = (e) => { e.preventDefault(); post({ type: 'drawer_pick', action: 'new_tab' }); };
+      document.getElementById('dIncognito').onmousedown = (e) => { e.preventDefault(); post({ type: 'drawer_pick', action: 'new_incognito' }); };
+      document.getElementById('dBookmarks').onmousedown = (e) => { e.preventDefault(); post({ type: 'drawer_pick', action: 'navigate', url: 'yuukaa://bookmarks' }); };
+      document.getElementById('dDownloads').onmousedown = (e) => { e.preventDefault(); post({ type: 'drawer_pick', action: 'navigate', url: 'yuukaa://downloads' }); };
+      document.getElementById('dSettings').onmousedown = (e) => { e.preventDefault(); post({ type: 'drawer_pick', action: 'navigate', url: 'yuukaa://settings' }); };
+      return panel;
+    }
+
+    function renderDrawerTabs(payload) {
+      if (payload.theme) document.body.dataset.theme = payload.theme;
+      if (payload.accent) document.body.dataset.accent = payload.accent;
+      const panel = ensureDrawerDom();
+      const box = document.getElementById('dTabs');
+      box.innerHTML = '';
+      (payload.tabs || []).forEach(t => {
+        const active = t.id === payload.active_tab_id;
+        const ch = (t.incognito ? 'I' : (t.title || 'Y').trim().charAt(0).toUpperCase());
+        const title = (t.sleeping ? 'Idle · ' : '') + (t.title || 'Tab baru');
+        const fav = t.favicon && t.favicon.startsWith('data:image/')
+          ? `<img class="d-fav" src="${esc(t.favicon)}" alt="" />`
+          : `<span class="d-mark">${esc(ch)}</span>`;
+        const row = document.createElement('div');
+        row.className = 'd-tab' + (active ? ' active' : '');
+        row.title = title;
+        row.innerHTML = `${fav}<span class="d-title">${esc(title)}</span><button class="d-close" title="Tutup">${CLOSE_SVG}</button>`;
+        row.onmousedown = (e) => {
+          e.preventDefault();
+          if (e.target.closest('.d-close')) {
+            e.stopPropagation();
+            post({ type: 'drawer_pick', action: 'close_tab', id: t.id });
+          } else {
+            post({ type: 'drawer_pick', action: 'switch_tab', id: t.id });
+          }
+        };
+        box.appendChild(row);
+      });
+      return panel;
+    }
+
+    window.__yuukaaDrawerOpen = (payload) => {
+      mode = 'drawer';
+      document.documentElement.classList.add('drawer-mode');
+      document.body.dataset.mode = 'drawer';
+      clearTimeout(drawerLeaveTimer);
+      drawerClosing = false;
+      const panel = renderDrawerTabs(payload);
+      if (drawerAnim?.cancel) drawerAnim.cancel();
+      if (!REDUCED_MOTION && motionAnimate) {
+        drawerAnim = motionAnimate(panel, { x: [-184, 0], opacity: [0.35, 1] }, { duration: 0.2, ease: [0.2, 0, 0, 1] });
+      } else {
+        panel.style.transform = 'translateX(0px)';
+        panel.style.opacity = '1';
+      }
+    };
+    window.__yuukaaDrawerSync = (payload) => {
+      if (mode !== 'drawer') return;
+      renderDrawerTabs(payload);
+    };
+    window.__yuukaaDrawerHide = () => {
+      if (mode !== 'drawer' || drawerClosing) return;
+      const panel = document.getElementById('drawerPanel');
+      if (!panel) { post({ type: 'sidebar_drawer_hidden' }); return; }
+      drawerClosing = true;
+      if (drawerAnim?.cancel) drawerAnim.cancel();
+      if (!REDUCED_MOTION && motionAnimate) {
+        drawerAnim = motionAnimate(panel, { x: [0, -184], opacity: [1, 0] }, { duration: 0.15, ease: [0.4, 0, 1, 1] });
+        Promise.resolve(drawerAnim.finished).finally(() => {
+          if (drawerClosing) {
+            drawerClosing = false;
+            post({ type: 'sidebar_drawer_hidden' });
+          }
+        });
+      } else {
+        drawerClosing = false;
+        post({ type: 'sidebar_drawer_hidden' });
+      }
     };
   </script>
 </body>

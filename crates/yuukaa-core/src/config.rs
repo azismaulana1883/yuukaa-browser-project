@@ -151,7 +151,7 @@ impl Default for YuukaaConfig {
             density: UiDensity::Comfort,
             eco_mode: false,
             home_mode: HomeMode::Bento,
-            search_engine: SearchEngine::DuckDuckGo,
+            search_engine: SearchEngine::GoogleCoId,
             online_suggest_opt_in: false,
             dns_provider: DnsProvider::AdGuard,
             custom_dns_url: String::new(),

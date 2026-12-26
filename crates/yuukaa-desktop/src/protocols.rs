@@ -134,12 +134,13 @@ fn load_wallpaper_data_url(path: &str) -> String {
 
 pub fn build_home_init(state: &Arc<Mutex<AppState>>, incognito: bool) -> String {
     let st = state.lock().unwrap();
+    let adblock_arc = Arc::clone(&st.adblock);
     let bg_data_url = if incognito {
         String::new()
     } else {
         load_wallpaper_data_url(&st.config.bg_image)
     };
-    let val = serde_json::json!({
+    let mut val = serde_json::json!({
         "theme_mode": st.config.theme.id(),
         "effective_theme": effective_theme_str(st.config.theme),
         "accent": st.config.accent.id(),
@@ -149,9 +150,6 @@ pub fn build_home_init(state: &Arc<Mutex<AppState>>, incognito: bool) -> String 
         "search_engine": st.config.search_engine.id(),
         "online_suggest_opt_in": st.config.online_suggest_opt_in,
         "dns_label": st.config.dns_provider.label(),
-        "rule_count": st.adblock.rule_count(),
-        "blocked_count": st.adblock.total_blocked(),
-        "recent_blocks": st.adblock.recent_blocks(),
         "incognito": incognito,
         "strip_tracking_params": st.config.strip_tracking_params,
         "privacy_preset": st.config.privacy_preset.label(),
@@ -162,22 +160,36 @@ pub fn build_home_init(state: &Arc<Mutex<AppState>>, incognito: bool) -> String 
         "history": st.history.entries.iter().take(40).collect::<Vec<_>>(),
         "bento_widgets": st.config.bento_widgets,
     });
+    drop(st);
+    if let Some(obj) = val.as_object_mut()
+        && let Ok(ab) = adblock_arc.lock()
+    {
+        obj.insert("rule_count".to_string(), serde_json::json!(ab.rule_count()));
+        obj.insert("blocked_count".to_string(), serde_json::json!(ab.total_blocked()));
+        obj.insert("recent_blocks".to_string(), serde_json::json!(ab.recent_blocks()));
+    }
     val.to_string()
 }
 
 pub fn build_settings_init(state: &Arc<Mutex<AppState>>) -> String {
     let st = state.lock().unwrap();
+    let adblock_arc = Arc::clone(&st.adblock);
     let mut val = serde_json::to_value(&st.config).unwrap_or_else(|_| serde_json::json!({}));
     if let Some(obj) = val.as_object_mut() {
         obj.insert("theme_mode".to_string(), serde_json::json!(st.config.theme.id()));
         obj.insert("effective_theme".to_string(), serde_json::json!(effective_theme_str(st.config.theme)));
-        obj.insert("rule_count".to_string(), serde_json::json!(st.adblock.rule_count()));
         obj.insert("version".to_string(), serde_json::json!(yuukaa_core::APP_VERSION));
         obj.insert(
             "visual_tier".to_string(),
             serde_json::json!(crate::win_platform::visual_tier_label()),
         );
-        obj.insert("adblock_allowlist".to_string(), serde_json::json!(st.adblock.allowlist()));
+    }
+    drop(st);
+    if let Some(obj) = val.as_object_mut()
+        && let Ok(ab) = adblock_arc.lock()
+    {
+        obj.insert("rule_count".to_string(), serde_json::json!(ab.rule_count()));
+        obj.insert("adblock_allowlist".to_string(), serde_json::json!(ab.allowlist()));
     }
     val.to_string()
 }

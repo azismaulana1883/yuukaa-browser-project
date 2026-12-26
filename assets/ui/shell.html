@@ -17,10 +17,7 @@
     body[data-layout="vertical"] .shell {
       grid-template-columns: 56px 1fr;
       grid-template-rows: auto 1fr auto;
-      grid-template-areas: "sidebar navbar" "sidebar workspace" "sidebar console";
-    }
-    body[data-layout="vertical"].sb-hover .shell {
-      grid-template-columns: 240px 1fr;
+      grid-template-areas: "navbar navbar" "sidebar workspace" "sidebar console";
     }
     body[data-console-dock="right"] .shell {
       grid-template-columns: 1fr 360px;
@@ -30,10 +27,7 @@
     body[data-layout="vertical"][data-console-dock="right"] .shell {
       grid-template-columns: 56px 1fr 360px;
       grid-template-rows: auto 1fr;
-      grid-template-areas: "sidebar navbar navbar" "sidebar workspace console";
-    }
-    body[data-layout="vertical"].sb-hover[data-console-dock="right"] .shell {
-      grid-template-columns: 240px 1fr 360px;
+      grid-template-areas: "navbar navbar navbar" "sidebar workspace console";
     }
     body:not([data-console-open="true"]) #consoleDock { display: none; }
 
@@ -85,19 +79,15 @@
     .t-close svg { pointer-events: none; }
     .tab-act { margin-bottom: 4px; }
 
-    /* Vertical Sidebar: Chrome-style collapsed 56px favicon rail -> hover expand 240px */
+    /* Vertical Sidebar: Chrome-style collapsed 56px favicon rail (hover floats over content without shifting viewport) */
     #sidebar {
       grid-area: sidebar; display: none; flex-direction: column; gap: 8px;
       padding: 8px; background: var(--frame); border-right: 1px solid var(--divider);
       overflow-y: auto; overflow-x: hidden;
     }
     body[data-layout="vertical"] #sidebar { display: flex; }
-    body[data-layout="vertical"].sb-hover #sidebar { padding: 12px; }
-
-    .side-top { display: flex; align-items: center; justify-content: center; min-height: 36px; }
-    body[data-layout="vertical"].sb-hover .side-top { justify-content: space-between; }
-    .side-brand { display: none; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; color: var(--text); }
-    body[data-layout="vertical"].sb-hover .side-brand { display: flex; }
+    .v-only { display: none; }
+    body[data-layout="vertical"] .v-only { display: grid; }
 
     .side-tabs { display: flex; flex-direction: column; gap: 4px; }
     .side-tab {
@@ -106,16 +96,8 @@
       color: var(--text-muted); cursor: pointer; font-size: 13px; border: 1px solid transparent;
       transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
     }
-    body[data-layout="vertical"].sb-hover .side-tab {
-      width: 100%; height: 36px; justify-content: flex-start; padding: 0 8px 0 12px;
-    }
     .side-tab .tab-fav, .side-tab .tab-mark { width: 20px; height: 20px; }
     .side-tab .s-title, .side-tab .t-close { display: none; }
-    body[data-layout="vertical"].sb-hover .side-tab .s-title {
-      display: block; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    }
-    body[data-layout="vertical"].sb-hover .side-tab:hover .t-close,
-    body[data-layout="vertical"].sb-hover .side-tab.active .t-close { display: grid; }
     .side-tab:hover { background: var(--hover-soft); color: var(--text); }
     .side-tab.active { background: var(--bg-subtle); color: var(--text); font-weight: 500; border-color: var(--divider); }
     .side-tab.active::before {
@@ -132,16 +114,12 @@
     }
     .side-add:hover { background: var(--hover-soft); color: var(--text); }
     .side-add .side-lbl { display: none; }
-    body[data-layout="vertical"].sb-hover .side-add { width: 100%; justify-content: flex-start; padding: 0 12px; }
-    body[data-layout="vertical"].sb-hover .side-add .side-lbl { display: inline; }
 
     .side-foot {
       margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 4px;
       padding-top: 8px; border-top: 1px solid var(--divider);
     }
-    body[data-layout="vertical"].sb-hover .side-foot { flex-direction: row; justify-content: space-between; }
     .side-extra { display: none; }
-    body[data-layout="vertical"].sb-hover .side-extra { display: grid; }
 
     /* Instrument Toolbar & Address Bar */
     #navbar {
@@ -200,8 +178,8 @@
     #viewportSlot { grid-area: workspace; position: relative; background: var(--bg); }
 
     #statusPill {
-      position: fixed; top: calc(var(--tab-h) + var(--nav-h) + 16px); left: 50%; transform: translateX(-50%);
-      display: none; z-index: 60; padding: 8px 12px; border-radius: var(--radius-ctrl);
+      position: fixed; top: calc(var(--tab-h) + 8px); left: 50%; transform: translateX(-50%);
+      display: none; z-index: 60; padding: 6px 12px; border-radius: var(--radius-ctrl);
       background: var(--bg-card); box-shadow: var(--shadow-pop);
       color: var(--text); font-family: var(--font-mono); font-size: 12px;
     }
@@ -288,14 +266,6 @@
     </div>
 
     <aside id="sidebar">
-      <div class="side-top">
-        <div class="side-brand">
-          <span>Tab</span>
-        </div>
-        <button class="icon-btn" id="btnSwitchLayoutV" title="Pindah ke tab atas">
-          <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg>
-        </button>
-      </div>
       <div class="side-tabs" id="vTabs"></div>
       <button class="side-add" id="btnNewTabV" title="Tab baru (Ctrl+T)">
         <svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
@@ -318,6 +288,9 @@
     </aside>
 
     <div id="navbar">
+      <button class="icon-btn v-only" id="btnSwitchLayoutV" title="Pindah ke tab atas">
+        <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/></svg>
+      </button>
       <button class="icon-btn" id="btnBack" title="Kembali (Alt+Left)">
         <svg class="ico" viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6"/></svg>
       </button>
@@ -444,6 +417,8 @@
     let lastTypedLen = 0;
     let omniOriginal = '';
     let sbLeaveTimer = null;
+    let lastTabSig = '';
+    let lastLayoutSig = '';
     const omni = document.getElementById('omniInput');
     const sidebarEl = document.getElementById('sidebar');
 
@@ -475,8 +450,8 @@
 
       const headerH = (S.layout === 'vertical' ? 0 : (tabbar ? tabbar.getBoundingClientRect().height : 40))
         + (navbar ? navbar.getBoundingClientRect().height : 48);
-      // Report exact target width so the native child WebView2 never clips the expanded sidebar.
-      const sidebarW = S.layout === 'vertical' ? (document.body.classList.contains('sb-hover') ? 240 : 56) : 0;
+      // Keep native viewport fixed at 56px in vertical mode so the floating hover drawer overlays content without resizing it.
+      const sidebarW = S.layout === 'vertical' ? 56 : 0;
       const dockRight = S.console_dock === 'right';
       const consoleSize = S.console_open && dock
         ? (dockRight ? dock.getBoundingClientRect().width : dock.getBoundingClientRect().height)
@@ -486,6 +461,7 @@
         type: 'chrome_metrics',
         header_h: Math.round(headerH),
         sidebar_w: sidebarW,
+        sidebar_top: Math.round(headerH),
         console_dock_right: dockRight,
         console_size: Math.round(consoleSize),
         console_open: !!S.console_open,
@@ -497,7 +473,6 @@
       });
     }
 
-    // Animate collapsed icon-rail -> expanded sidebar labels using Motion.
     function setSidebarExpanded(expanded) {
       if (S.layout !== 'vertical') {
         document.body.classList.remove('sb-hover');
@@ -506,13 +481,7 @@
       const had = document.body.classList.contains('sb-hover');
       if (had === expanded) return;
       document.body.classList.toggle('sb-hover', expanded);
-      reportChromeMetrics();
-      if (expanded && !REDUCED_MOTION && motionAnimate) {
-        const nodes = sidebarEl.querySelectorAll('.s-title, .side-lbl, .side-brand');
-        if (nodes.length) {
-          motionAnimate(nodes, { opacity: [0, 1], x: [-6, 0] }, { duration: 0.16, ease: [0.2, 0, 0, 1] });
-        }
-      }
+      post({ type: 'sidebar_hover', open: expanded });
     }
     sidebarEl.addEventListener('mouseenter', () => {
       clearTimeout(sbLeaveTimer);
@@ -520,7 +489,7 @@
     });
     sidebarEl.addEventListener('mouseleave', () => {
       clearTimeout(sbLeaveTimer);
-      sbLeaveTimer = setTimeout(() => setSidebarExpanded(false), 140);
+      sbLeaveTimer = setTimeout(() => setSidebarExpanded(false), 120);
     });
 
     let overlayOpen = false;
@@ -563,36 +532,40 @@
       b.dataset.density = S.density || 'comfort';
       if (S.layout !== 'vertical') b.classList.remove('sb-hover');
 
-      const hTabs = document.getElementById('hTabs');
-      const vTabs = document.getElementById('vTabs');
-      hTabs.innerHTML = '';
-      vTabs.innerHTML = '';
-      (S.tabs || []).forEach(t => {
-        const active = t.id === S.active_tab_id;
-        const ch = (t.incognito ? 'I' : (t.title || 'Y').trim().charAt(0).toUpperCase());
-        const title = (t.sleeping ? 'Idle · ' : '') + (t.title || 'Tab baru');
-        const fav = faviconHtml(t, ch);
+      const tabSig = JSON.stringify((S.tabs || []).map(t => [t.id, t.title, t.favicon || '', t.incognito, t.sleeping])) + '|' + (S.active_tab_id || '');
+      if (tabSig !== lastTabSig) {
+        lastTabSig = tabSig;
+        const hTabs = document.getElementById('hTabs');
+        const vTabs = document.getElementById('vTabs');
+        hTabs.innerHTML = '';
+        vTabs.innerHTML = '';
+        (S.tabs || []).forEach(t => {
+          const active = t.id === S.active_tab_id;
+          const ch = (t.incognito ? 'I' : (t.title || 'Y').trim().charAt(0).toUpperCase());
+          const title = (t.sleeping ? 'Idle · ' : '') + (t.title || 'Tab baru');
+          const fav = faviconHtml(t, ch);
 
-        const pill = document.createElement('div');
-        pill.className = 'tab-pill' + (active ? ' active' : '');
-        pill.title = title;
-        pill.innerHTML = `${fav}<span class="t-title">${esc(title)}</span><button class="t-close" title="Tutup">${CLOSE_SVG}</button>`;
-        pill.onclick = (e) => {
-          if (e.target.closest('.t-close')) { e.stopPropagation(); post({ type: 'close_tab', id: t.id }); }
-          else post({ type: 'switch_tab', id: t.id });
-        };
-        hTabs.appendChild(pill);
+          const pill = document.createElement('div');
+          pill.className = 'tab-pill' + (active ? ' active' : '');
+          pill.title = title;
+          pill.innerHTML = `${fav}<span class="t-title">${esc(title)}</span><button class="t-close" title="Tutup">${CLOSE_SVG}</button>`;
+          pill.onclick = (e) => {
+            if (e.target.closest('.t-close')) { e.stopPropagation(); post({ type: 'close_tab', id: t.id }); }
+            else post({ type: 'switch_tab', id: t.id });
+          };
+          hTabs.appendChild(pill);
 
-        const st = document.createElement('div');
-        st.className = 'side-tab' + (active ? ' active' : '');
-        st.title = title;
-        st.innerHTML = `${fav}<span class="s-title">${esc(title)}</span><button class="t-close" title="Tutup">${CLOSE_SVG}</button>`;
-        st.onclick = (e) => {
-          if (e.target.closest('.t-close')) { e.stopPropagation(); post({ type: 'close_tab', id: t.id }); }
-          else post({ type: 'switch_tab', id: t.id });
-        };
-        vTabs.appendChild(st);
-      });
+          const st = document.createElement('div');
+          st.className = 'side-tab' + (active ? ' active' : '');
+          st.title = title;
+          st.innerHTML = `${fav}<span class="s-title">${esc(title)}</span><button class="t-close" title="Tutup">${CLOSE_SVG}</button>`;
+          st.onclick = (e) => {
+            if (e.target.closest('.t-close')) { e.stopPropagation(); post({ type: 'close_tab', id: t.id }); }
+            else post({ type: 'switch_tab', id: t.id });
+          };
+          vTabs.appendChild(st);
+        });
+      }
 
       if (document.activeElement !== omni) {
         omni.value = (S.current_url === 'yuukaa://home') ? '' : (S.current_url || '');
@@ -614,9 +587,20 @@
       document.getElementById('shieldDns').textContent = 'DNS: ' + (S.dns_label || 'System');
       document.getElementById('btnToggleSiteAllow').textContent = S.site_allowlisted ? 'Diizinkan' : 'Aktif';
 
-      renderLogs();
-      renderShieldBlocks();
-      requestAnimationFrame(reportChromeMetrics);
+      if (S.console_open) renderLogs();
+      if (document.getElementById('shieldOverlay').classList.contains('open')) renderShieldBlocks();
+
+      const layoutSig = [
+        S.layout || 'horizontal',
+        S.console_dock || 'bottom',
+        !!S.console_open,
+        (S.tabs || []).length,
+        document.body.classList.contains('sb-hover')
+      ].join('|');
+      if (layoutSig !== lastLayoutSig) {
+        lastLayoutSig = layoutSig;
+        requestAnimationFrame(reportChromeMetrics);
+      }
     }
 
     function renderLogs() {
@@ -700,6 +684,7 @@
     const COMMANDS = [
       { label: 'Tab baru', meta: 'Ctrl+T', run: () => post({ type: 'new_tab', incognito: false }) },
       { label: 'Tab Incognito', meta: 'Ctrl+Shift+N', run: () => post({ type: 'new_tab', incognito: true }) },
+      { label: 'Cari di halaman', meta: 'Ctrl+F', run: () => post({ type: 'find_in_page' }) },
       { label: 'Ganti layout tab atas / sidebar', meta: 'UI', run: () => post({ type: 'toggle_layout' }) },
       { label: 'Ganti tema (Light / Dark / System)', meta: 'Tema', run: () => post({ type: 'toggle_theme' }) },
       { label: 'Developer console', meta: 'Ctrl+Shift+J', run: () => post({ type: 'toggle_console' }) },
@@ -754,8 +739,8 @@
     document.getElementById('btnReload').onclick = () => post({ type: 'nav_reload' });
     document.getElementById('btnStar').onclick = () => post({ type: 'toggle_bookmark' });
     document.getElementById('btnDownloads').onclick = () => openInternal('yuukaa://downloads');
-    document.getElementById('btnSiteInfo').onclick = () => openOverlay('shieldOverlay');
-    document.getElementById('btnShield').onclick = () => openOverlay('shieldOverlay');
+    document.getElementById('btnSiteInfo').onclick = () => { renderShieldBlocks(); openOverlay('shieldOverlay'); };
+    document.getElementById('btnShield').onclick = () => { renderShieldBlocks(); openOverlay('shieldOverlay'); };
     document.getElementById('btnToggleSiteAllow').onclick = () => { if (S.current_host) post({ type: 'toggle_allowlist', domain: S.current_host }); };
     document.getElementById('btnConsole').onclick = () => post({ type: 'toggle_console' });
     document.getElementById('btnCloseConsole').onclick = () => post({ type: 'toggle_console' });
@@ -795,6 +780,7 @@
 
     window.addEventListener('keydown', (e) => {
       if (e.ctrlKey && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); }
+      else if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); closeOverlays(); post({ type: 'find_in_page' }); }
       else if (e.ctrlKey && e.key.toLowerCase() === 'l') { e.preventDefault(); omni.focus(); omni.select(); }
       else if (e.key === 'Escape') { closeOverlays(); post({ type: 'suggest_hide' }); }
     });

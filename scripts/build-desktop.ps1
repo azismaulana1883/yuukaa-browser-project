@@ -61,7 +61,7 @@ Sign-File $exeOut
 
 Write-Host "=== [4/5] Building WiX v7 MSI installer ===" -ForegroundColor Cyan
 $wix = 'C:\Program Files\WiX Toolset v7.0\bin\wix.exe'
-$msiOut = Join-Path $distDir 'YuukaaBrowser-1.0.8-x64.msi'
+$msiOut = Join-Path $distDir 'YuukaaBrowser-1.0.9-x64.msi'
 Push-Location (Join-Path $root 'installer')
 try {
     & $wix build 'YuukaaBrowser-x64.wxs' -ext WixToolset.UI.wixext -arch x64 -o $msiOut
@@ -75,7 +75,7 @@ Sign-File $msiOut
 
 $shaLines = @(
     "$((Get-FileHash $exeOut -Algorithm SHA256).Hash.ToLower())  YuukaaBrowser.exe",
-    "$((Get-FileHash $msiOut -Algorithm SHA256).Hash.ToLower())  YuukaaBrowser-1.0.8-x64.msi"
+    "$((Get-FileHash $msiOut -Algorithm SHA256).Hash.ToLower())  YuukaaBrowser-1.0.9-x64.msi"
 )
 Set-Content -Path (Join-Path $distDir 'SHA256SUMS.txt') -Value $shaLines -Encoding ASCII
 Write-Host "[DONE] Desktop artifacts ready in $distDir" -ForegroundColor Green
